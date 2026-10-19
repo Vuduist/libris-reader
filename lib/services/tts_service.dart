@@ -2,11 +2,19 @@ import 'dart:async';
 
 import 'package:flutter_tts/flutter_tts.dart';
 
+import 'tts_voice_names.dart';
+
 class TtsVoice {
   final String name;
   final String locale;
 
-  const TtsVoice(this.name, this.locale);
+  /// Голос синтезируется на серверах (нужен интернет).
+  final bool network;
+
+  const TtsVoice(this.name, this.locale, {this.network = false});
+
+  /// Язык голоса: `ru` для `ru-RU`.
+  String get language => locale.split(RegExp('[-_]')).first.toLowerCase();
 
   Map<String, String> toMap() => {'name': name, 'locale': locale};
 
@@ -19,6 +27,8 @@ class TtsService {
   FlutterTts? _tts;
   bool _initialized = false;
   double _rate = 0.8;
+  TtsVoice? _voice; // выбранный пользователем голос
+  String? _language; // язык текущей главы (ru-RU / en-US)
   final _errorController = StreamController<String>.broadcast();
 
   /// Ошибки синтеза (setErrorHandler) — speak() завершается ими тоже.
@@ -47,12 +57,9 @@ class TtsService {
     _tts = null;
   }
 
-  Future<void> setLanguage(String language) async {
-    await _ensureInit();
-    try {
-      await _tts!.setLanguage(language);
-    } catch (_) {}
-  }
+  /// Язык озвучиваемого текста. Применяется вместе с голосом перед
+  /// каждым utterance (см. [_applyVoice]).
+  void setLanguage(String language) => _language = language;
 
   Future<void> setRate(double rate) async {
     _rate = rate;
@@ -62,10 +69,28 @@ class TtsService {
     } catch (_) {}
   }
 
-  Future<void> setVoice(TtsVoice voice) async {
-    await _ensureInit();
+  /// Запоминает голос; на движок он ставится перед каждым utterance.
+  void setVoice(TtsVoice? voice) => _voice = voice;
+
+  /// Ставит на движок голос пользователя или — если язык текста другой —
+  /// язык с голосом по умолчанию.
+  ///
+  /// Важно: Android `TextToSpeech.setLanguage()` всегда сбрасывает голос
+  /// на дефолтный для локали (тот самый «стоковый женский»). Раньше язык
+  /// выставлялся при каждой смене главы, и выбранный голос терялся.
+  /// Теперь setLanguage вызывается, только если выбранный голос не
+  /// подходит к языку текста. Применяем перед каждым speak(): движок
+  /// может переподключиться (и сбросить параметры) в любой момент.
+  Future<void> _applyVoice() async {
+    final voice = _voice;
+    final language = _language;
+    final langCode = language?.split('-').first.toLowerCase();
     try {
-      await _tts!.setVoice(voice.toMap());
+      if (voice != null && (langCode == null || voice.language == langCode)) {
+        await _tts!.setVoice(voice.toMap());
+      } else if (language != null) {
+        await _tts!.setLanguage(language);
+      }
     } catch (_) {}
   }
 
@@ -80,10 +105,13 @@ class TtsService {
     }
   }
 
-  /// Голоса: сначала русские, если их нет — все доступные.
+  /// Голоса: русские, если они есть, иначе все доступные.
+  /// Голоса, данные которых не скачаны (`notInstalled`), скрываем:
+  /// при выборе такого движок молча читает дефолтным голосом.
   Future<List<TtsVoice>> voices() async {
     await _ensureInit();
     final out = <TtsVoice>[];
+    final notInstalled = <TtsVoice>[];
     try {
       final raw = await _tts!.getVoices;
       if (raw is List) {
@@ -91,15 +119,46 @@ class TtsService {
           if (v is Map) {
             final name = v['name']?.toString() ?? '';
             final locale = v['locale']?.toString() ?? '';
-            if (name.isNotEmpty) out.add(TtsVoice(name, locale));
+            if (name.isEmpty) continue;
+            final features = v['features']?.toString() ?? '';
+            final voice = TtsVoice(name, locale,
+                network: v['network_required']?.toString() == '1' ||
+                    name.toLowerCase().contains('network'));
+            if (features.contains('notInstalled')) {
+              notInstalled.add(voice);
+            } else {
+              out.add(voice);
+            }
           }
         }
       }
     } catch (_) {}
-    final ru = out
-        .where((v) => v.locale.toLowerCase().startsWith('ru'))
-        .toList();
-    return ru.isNotEmpty ? ru : out;
+    final all = out.isNotEmpty ? out : notInstalled;
+    final ru = all.where((v) => v.language == 'ru').toList();
+    final result = ru.isNotEmpty ? ru : all;
+    result.sort(compareVoices);
+    return result;
+  }
+
+  /// Подбор голоса по сохранённому имени: точное совпадение →
+  /// лучший голос того же языка → первый в списке (уже отсортирован:
+  /// русские локальные, затем сетевые).
+  static TtsVoice? resolveVoice(List<TtsVoice> voices, String? savedName) {
+    if (voices.isEmpty) return null;
+    if (savedName != null) {
+      for (final v in voices) {
+        if (v.name == savedName) return v;
+      }
+      final m = RegExp(r'^([a-z]{2,3})[-_]', caseSensitive: false)
+          .firstMatch(savedName);
+      if (m != null) {
+        final lang = m.group(1)!.toLowerCase();
+        for (final v in voices) {
+          if (v.language == lang) return v;
+        }
+      }
+    }
+    return voices.first;
   }
 
   Future<bool> languageAvailable(String language) async {
@@ -117,10 +176,12 @@ class TtsService {
   /// на случай, если движок завис и не прислал ни completion, ни error.
   Future<void> speak(String text) async {
     await _ensureInit();
-    // Движки Android читают speechRate в момент speak() — задаём каждый раз.
+    // Движки Android читают speechRate/voice в момент speak() —
+    // задаём их перед каждым utterance.
     try {
       await _tts!.setSpeechRate(_rate);
     } catch (_) {}
+    await _applyVoice();
     final timeout = Duration(
         seconds: 20 + (text.length / 10).ceil().clamp(0, 120));
     await Future.any([

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../cubits/settings_cubit.dart';
+import '../update/update_dialog.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -12,6 +13,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _urlController;
+  final _versionFuture = appVersion();
 
   @override
   void initState() {
@@ -119,11 +121,21 @@ class _SettingsPageState extends State<SettingsPage> {
               _section(
                 context,
                 'О приложении',
-                const ListTile(
-                  leading: Icon(Icons.menu_book_outlined),
-                  title: Text('Libris Reader Beta'),
-                  subtitle: Text('Версия 1.0.0'),
-                ),
+                Column(children: [
+                  FutureBuilder<String>(
+                    future: _versionFuture,
+                    builder: (context, snap) => ListTile(
+                      leading: const Icon(Icons.menu_book_outlined),
+                      title: const Text('Libris Reader Beta'),
+                      subtitle: Text(snap.hasData ? 'Версия ${snap.data}' : ''),
+                    ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.system_update_alt),
+                    title: const Text('Проверить обновления'),
+                    onTap: () => checkForUpdatesManual(context),
+                  ),
+                ]),
               ),
             ],
           ),

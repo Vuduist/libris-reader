@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../cubits/tts_cubit.dart';
+import '../../services/tts_voice_names.dart';
 
 /// Мини-плеер TTS внизу экрана читалки.
 class TtsPlayerPanel extends StatelessWidget {
@@ -36,9 +37,12 @@ class TtsPlayerPanel extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          state.itemCount > 0
-                              ? 'Абзац ${state.itemIndex + 1} из ${state.itemCount}'
-                              : 'Озвучка',
+                          [
+                            state.itemCount > 0
+                                ? 'Абзац ${state.itemIndex + 1} из ${state.itemCount}'
+                                : 'Озвучка',
+                            ?_voiceLabel(cubit, state),
+                          ].join(' · '),
                           style: theme.textTheme.labelMedium,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -113,6 +117,14 @@ class TtsPlayerPanel extends StatelessWidget {
     );
   }
 
+  String? _voiceLabel(TtsCubit cubit, TtsState state) {
+    final name = state.voiceName;
+    if (name == null) return null;
+    final voices = cubit.availableVoices;
+    final names = displayNamesFor(voices);
+    return names[name] ?? displayName(name);
+  }
+
   void _showSpeedDialog(
       BuildContext context, TtsCubit cubit, TtsState state) {
     showDialog(
@@ -150,6 +162,7 @@ class TtsPlayerPanel extends StatelessWidget {
   void _showVoiceDialog(
       BuildContext context, TtsCubit cubit, TtsState state) {
     final voices = cubit.availableVoices;
+    final names = displayNamesFor(voices);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -166,12 +179,14 @@ class TtsPlayerPanel extends StatelessWidget {
                     final selected = v.name == state.voiceName;
                     return ListTile(
                       dense: true,
-                      title: Text(v.name,
+                      title: Text(names[v.name] ?? v.name,
                           style: TextStyle(
                               fontWeight: selected
                                   ? FontWeight.bold
                                   : FontWeight.normal)),
-                      subtitle: Text(v.locale),
+                      subtitle: Text(v.network
+                          ? 'Онлайн (нужен интернет) · ${v.locale}'
+                          : 'Офлайн · ${v.locale}'),
                       trailing: selected ? const Icon(Icons.check) : null,
                       onTap: () {
                         cubit.setVoice(v);

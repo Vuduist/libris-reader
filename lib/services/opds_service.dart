@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -57,11 +58,13 @@ class OpdsService {
       throw OpdsException('HTTP ${response.statusCode} при скачивании');
     }
     final total = response.contentLength ?? 0;
-    final chunks = <int>[];
+    // BytesBuilder, а не List<int>: в growable-списке каждый байт
+    // занимает 8 байт памяти — PDF/DjVu на 80 МБ клали приложение по OOM
+    final chunks = BytesBuilder(copy: false);
     var received = 0;
     await for (final chunk
         in response.stream.timeout(const Duration(minutes: 2))) {
-      chunks.addAll(chunk);
+      chunks.add(chunk);
       received += chunk.length;
       if (total > 0) {
         onProgress?.call((received / total).clamp(0.0, 1.0));
@@ -69,7 +72,7 @@ class OpdsService {
         onProgress?.call(null);
       }
     }
-    return chunks;
+    return chunks.takeBytes();
   }
 }
 

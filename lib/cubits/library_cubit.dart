@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -29,10 +31,29 @@ class LibraryState extends Equatable {
 
 class LibraryCubit extends Cubit<LibraryState> {
   final LibraryStorage _storage;
+  StreamSubscription<void>? _changes;
+  Timer? _debounce;
 
-  LibraryCubit(this._storage) : super(const LibraryState());
+  LibraryCubit(this._storage) : super(const LibraryState()) {
+    // Список обновляется сам при любых изменениях в хранилище: например,
+    // книга докачалась, когда пользователь уже ушёл со страницы книги,
+    // или читалка сохранила позицию уже после возврата в библиотеку.
+    _changes = _storage.booksChanged.listen((_) {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 300), () {
+        if (!isClosed) reload();
+      });
+    });
+  }
 
   void reload() => emit(state.copyWith(books: _storage.listBooks()));
+
+  @override
+  Future<void> close() {
+    _debounce?.cancel();
+    _changes?.cancel();
+    return super.close();
+  }
 
   void setFilter(String filter) => emit(state.copyWith(filter: filter));
 

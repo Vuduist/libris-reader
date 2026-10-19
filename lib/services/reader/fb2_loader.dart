@@ -93,10 +93,18 @@ class Fb2Loader {
     final blocks = <ReaderBlock>[];
     if (mainBody != null) {
       for (final child in mainBody.childElements) {
-        if (child.name.local == 'section') {
-          _parseSection(child, blocks, binaries, depth: 1);
-        } else if (child.name.local == 'title') {
-          // заголовок книги в body пропускаем
+        switch (child.name.local) {
+          case 'section':
+            _parseSection(child, blocks, binaries, depth: 1);
+            break;
+          case 'epigraph':
+            // эпиграф ко всей книге (сразу после заголовка body)
+            _parseFlow(child, blocks, binaries, BlockType.epigraph, 1);
+            break;
+          case 'image':
+            _addImage(child, blocks, binaries);
+            break;
+          // title — заголовок книги в body пропускаем
         }
       }
     }
@@ -260,10 +268,13 @@ class Fb2Loader {
     void walk(XmlNode node,
         {bool bold = false, bool italic = false, bool sup = false, String? link}) {
       if (node is XmlText || node is XmlCDATA) {
-        var t = (node.value ?? '').replaceAll('\u00A0', ' ');
+        // переводы строк внутри <p> — перенос в исходнике, а не в книге:
+        // схлопываем любые пробельные последовательности в один пробел
+        // (whitespace-ноду не выкидываем, иначе слова склеятся)
+        final t = (node.value ?? '')
+            .replaceAll('\u00A0', ' ')
+            .replaceAll(_spaces, ' ');
         if (t.isEmpty) return;
-        // whitespace-ноду не выкидываем (иначе склейка слов) — схлопываем в пробел
-        if (t.trim().isEmpty) t = ' ';
         spans.add(ReaderSpan(t,
             bold: bold, italic: italic, sup: sup, linkHref: link));
         return;
@@ -355,7 +366,11 @@ class Fb2Loader {
     try {
       return utf8.decode(bytes);
     } catch (_) {
-      return utf8.decode(bytes, allowMalformed: true);
+      // не UTF-8 (пролог без encoding или с неверным) — у русских FB2
+      // это почти всегда windows-1251
+      return decodeCp1251(bytes);
     }
   }
+
+  static final _spaces = RegExp(r'[ \t\r\n\f]+');
 }

@@ -56,6 +56,9 @@ class LibraryStorage {
   Future<void> putBook(LibraryBook book) =>
       _books.put(book.id, book.toMap());
 
+  /// Любое изменение списка книг (скачали, удалили, сохранили прогресс).
+  Stream<void> get booksChanged => _books.watch().map((_) {});
+
   Future<void> updateBook(LibraryBook book) => putBook(book);
 
   Future<void> deleteBook(String id) async {

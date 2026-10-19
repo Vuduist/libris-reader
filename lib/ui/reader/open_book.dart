@@ -14,11 +14,11 @@ Future<void> openLibraryBook(BuildContext context, LibraryBook book) async {
     await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) =>
             PdfReaderPage(book: book, storage: context.read<LibraryStorage>())));
-  } else if (book.format == 'epub' || book.format == 'fb2') {
+  } else if (book.isReadable) {
     await Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => ReaderPage(libraryBook: book)));
   } else if (book.isDjvu) {
-    await _showDjvuDialog(context, book);
+    await _showExternalDialog(context, book);
     return;
   } else {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -28,13 +28,14 @@ Future<void> openLibraryBook(BuildContext context, LibraryBook book) async {
   if (context.mounted) context.read<LibraryCubit>().reload();
 }
 
-Future<void> _showDjvuDialog(BuildContext context, LibraryBook book) async {
+Future<void> _showExternalDialog(BuildContext context, LibraryBook book) async {
+  final format = book.format.toUpperCase();
   final open = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('DjVu'),
-      content: const Text(
-          'Чтение DjVu не поддерживается встроенной читалкой.'),
+      title: Text(format),
+      content: Text(
+          'Чтение $format не поддерживается встроенной читалкой.'),
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(ctx, false),

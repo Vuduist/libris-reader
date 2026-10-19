@@ -47,6 +47,7 @@ class AuthorCubit extends Cubit<AuthorState> {
     emit(AuthorState(authorName: fallbackName));
     try {
       final feed = await _opds.authorPage(authorId);
+      if (isClosed) return; // страницу закрыли, пока шёл запрос
       NavEntry? bio;
       final sections = <NavEntry>[];
       for (final nav in feed.navs) {
@@ -62,6 +63,7 @@ class AuthorCubit extends Cubit<AuthorState> {
       emit(AuthorState(
           loading: false, authorName: name, bio: bio, sections: sections));
     } catch (e) {
+      if (isClosed) return;
       emit(AuthorState(
           loading: false, error: e.toString(), authorName: fallbackName));
     }

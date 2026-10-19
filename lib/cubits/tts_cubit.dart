@@ -123,15 +123,38 @@ class TtsCubit extends Cubit<TtsState> {
     return out;
   }
 
-  String _languageFor(ReaderChapter chapter) {
-    final buf = StringBuffer();
-    for (final b in chapter.blocks) {
-      buf.write(b.plainText);
-      if (buf.length > 2000) break;
+  /// Язык книги — по выборке текста из всех глав (считается один раз).
+  String? _bookLanguage;
+
+  /// Язык главы. Короткие главы («* * *», номера, картинки) берут язык
+  /// книги: раньше любая глава без кириллицы переключала движок на en-US,
+  /// и чтение шло чужим голосом.
+  String _languageFor(ReaderBook book, ReaderChapter chapter) {
+    _bookLanguage ??= _detectLanguage(book.chapters, 20000) ?? 'ru-RU';
+    final own = _detectLanguage([chapter], 3000, minLetters: 200);
+    return own ?? _bookLanguage!;
+  }
+
+  static final _cyrillic = RegExp(r'[а-яА-ЯёЁ]');
+  static final _latin = RegExp(r'[a-zA-Z]');
+
+  static String? _detectLanguage(List<ReaderChapter> chapters, int limit,
+      {int minLetters = 1}) {
+    var cyr = 0, lat = 0, seen = 0;
+    outer:
+    for (final ch in chapters) {
+      for (final b in ch.blocks) {
+        final text = b.plainText;
+        cyr += _cyrillic.allMatches(text).length;
+        lat += _latin.allMatches(text).length;
+        seen += text.length;
+        if (seen > limit) break outer;
+      }
     }
-    return RegExp(r'[а-яА-ЯёЁ]').hasMatch(buf.toString())
-        ? 'ru-RU'
-        : 'en-US';
+    if (cyr + lat < minLetters) return null;
+    // русский, если кириллицы хотя бы четверть от латиницы (термины,
+    // цитаты и имена латиницей не должны переключать язык)
+    return cyr * 4 >= lat ? 'ru-RU' : 'en-US';
   }
 
   // ---- управление режимом ----
@@ -141,23 +164,27 @@ class TtsCubit extends Cubit<TtsState> {
     final chapter = _reader.state.currentChapter;
     if (chapter == null) return;
     emit(state.copyWith(error: () => null));
-    if (!await _tts.engineAvailable()) {
+    final engineOk = await _tts.engineAvailable();
+    if (isClosed) return; // читалку закрыли, пока движок поднимался
+    if (!engineOk) {
       emit(state.copyWith(
           error: () =>
               'Синтез речи недоступен: на устройстве нет TTS-движка'));
       return;
     }
-    // голоса
+    // Голос: сохранённый, а если движок его больше не отдаёт —
+    // лучший доступный. Сохранённый выбор при этом не затираем:
+    // голос может вернуться (скачаются данные, появится сеть).
     availableVoices = await _tts.voices();
-    var voiceName = _settings.state.ttsVoice;
-    if (voiceName == null && availableVoices.isNotEmpty) {
-      voiceName = availableVoices.first.name;
-    }
-    final voice = availableVoices.where((v) => v.name == voiceName).firstOrNull;
-    if (voice != null) await _tts.setVoice(voice);
+    final voice =
+        TtsService.resolveVoice(availableVoices, _settings.state.ttsVoice);
+    _tts.setVoice(voice);
     await _tts.setRate(state.speed);
+    // повторный тап по «Слушать» во время подготовки не запускает
+    // второй цикл озвучки
+    if (isClosed || state.status != TtsStatus.off) return;
     _startSleepTimerIfNeeded();
-    _prepareChapter(_reader.state.chapterIndex, voiceName: voiceName);
+    _prepareChapter(_reader.state.chapterIndex, voiceName: voice?.name);
     _playFrom(0);
   }
 
@@ -166,7 +193,7 @@ class TtsCubit extends Cubit<TtsState> {
     if (book == null || chapterIndex >= book.chapters.length) return;
     final chapter = book.chapters[chapterIndex];
     _queue = _buildQueue(chapter);
-    _tts.setLanguage(_languageFor(chapter));
+    _tts.setLanguage(_languageFor(book, chapter));
     emit(state.copyWith(
       status: TtsStatus.playing,
       chapterIndex: chapterIndex,
@@ -244,6 +271,7 @@ class TtsCubit extends Cubit<TtsState> {
     _generation++;
     _sleepTimer?.cancel();
     await _tts.stop();
+    if (isClosed) return;
     emit(state.copyWith(status: TtsStatus.off, blockIndex: -1));
     // фиксируем позицию чтения на месте, которое дослушали
     await _reader.saveProgress();
@@ -287,8 +315,13 @@ class TtsCubit extends Cubit<TtsState> {
 
   Future<void> setVoice(TtsVoice? voice) async {
     _settings.setTtsVoice(voice?.name);
-    if (voice != null) await _tts.setVoice(voice);
+    _tts.setVoice(voice);
     emit(state.copyWith(voiceName: () => voice?.name));
+    // во время воспроизведения — сразу перечитать абзац новым голосом
+    if (state.status == TtsStatus.playing) {
+      await _tts.stop();
+      _playFrom(state.itemIndex);
+    }
   }
 
   void setSleepTimer(int minutes) {
@@ -315,8 +348,4 @@ class TtsCubit extends Cubit<TtsState> {
     await _tts.dispose();
     return super.close();
   }
-}
-
-extension<T> on Iterable<T> {
-  T? get firstOrNull => isEmpty ? null : first;
 }

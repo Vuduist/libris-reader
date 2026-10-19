@@ -20,6 +20,7 @@ class PdfReaderPage extends StatefulWidget {
 class _PdfReaderPageState extends State<PdfReaderPage> {
   late final PdfViewerController _controller;
   int _page = 1;
+  late final int _initialPage;
   int _pageCount = 0;
   Timer? _saveDebounce;
 
@@ -27,7 +28,13 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   void initState() {
     super.initState();
     _controller = PdfViewerController();
-    _page = widget.book.progressPage > 0 ? widget.book.progressPage : 1;
+    // позицию берём из хранилища, а не из переданного объекта: список
+    // библиотеки мог перечитаться до сохранения при прошлом закрытии
+    final saved =
+        widget.storage.getBook(widget.book.id)?.progressPage ??
+            widget.book.progressPage;
+    _initialPage = saved > 0 ? saved : 1;
+    _page = _initialPage;
     widget.storage.touchOpened(widget.book.id);
   }
 
@@ -68,8 +75,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
             child: PdfViewer.file(
               widget.book.filePath,
               controller: _controller,
-              initialPageNumber:
-                  widget.book.progressPage > 0 ? widget.book.progressPage : 1,
+              initialPageNumber: _initialPage,
               params: PdfViewerParams(
                 onPageChanged: _onPageChanged,
                 onViewerReady: (document, controller) {

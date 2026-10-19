@@ -70,11 +70,19 @@ class SearchCubit extends Cubit<SearchState> {
       return;
     }
     final id = ++_requestId;
+    // сбрасываем и «Ещё»: летящий loadMore старого запроса проигнорирует
+    // результат и не снимет флаг сам — спиннер завис бы навсегда
     emit(state.copyWith(
-        query: q, loading: true, error: () => null, books: [], navs: []));
+        query: q,
+        loading: true,
+        loadingMore: false,
+        nextUrl: () => null,
+        error: () => null,
+        books: [],
+        navs: []));
     try {
       final feed = await _fetch(q, state.tab);
-      if (id != _requestId) return;
+      if (id != _requestId || isClosed) return;
       emit(state.copyWith(
         loading: false,
         books: feed.books,
@@ -82,7 +90,7 @@ class SearchCubit extends Cubit<SearchState> {
         nextUrl: () => feed.nextUrl,
       ));
     } catch (e) {
-      if (id != _requestId) return;
+      if (id != _requestId || isClosed) return;
       emit(state.copyWith(loading: false, error: () => e.toString()));
     }
   }
@@ -103,7 +111,7 @@ class SearchCubit extends Cubit<SearchState> {
     try {
       final feed = await _opds.fetchFeed(next);
       // за время полёта мог начаться новый поиск — результат игнорируем
-      if (id != _requestId) return;
+      if (id != _requestId || isClosed) return;
       emit(state.copyWith(
         loadingMore: false,
         books: [...state.books, ...feed.books],
@@ -111,7 +119,7 @@ class SearchCubit extends Cubit<SearchState> {
         nextUrl: () => feed.nextUrl,
       ));
     } catch (_) {
-      if (id != _requestId) return;
+      if (id != _requestId || isClosed) return;
       emit(state.copyWith(loadingMore: false));
     }
   }

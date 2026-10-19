@@ -95,22 +95,29 @@ class ReaderCubit extends Cubit<ReaderState> {
   Future<void> open() async {
     try {
       final book = await _loader.load(libraryBook);
+      if (isClosed) return; // читалку закрыли, пока книга грузилась
       if (book.chapters.isEmpty) {
         emit(state.copyWith(loading: false, error: () => 'Книга пуста'));
         return;
       }
+      // Позиция — из хранилища, а не из переданного объекта: при прошлом
+      // закрытии финальное сохранение случается уже после того, как
+      // библиотека перечитала список, и там может быть старая позиция.
+      final saved = _storage.getBook(libraryBook.id) ?? libraryBook;
       final chapter =
-          libraryBook.progressChapter.clamp(0, book.chapters.length - 1);
+          saved.progressChapter.clamp(0, book.chapters.length - 1);
       emit(state.copyWith(
         loading: false,
         book: book,
         chapterIndex: chapter,
-        pageIndex: libraryBook.progressPage,
-        scrollOffset: libraryBook.progressOffset,
+        pageIndex: saved.progressPage,
+        scrollOffset: saved.progressOffset,
       ));
       await _storage.touchOpened(libraryBook.id);
+      if (isClosed) return;
       _startTimer();
     } catch (e) {
+      if (isClosed) return;
       emit(state.copyWith(
           loading: false, error: () => 'Не удалось открыть книгу: $e'));
     }
@@ -215,7 +222,8 @@ class ReaderCubit extends Cubit<ReaderState> {
     if (file.isEmpty) return -1;
     for (var i = 0; i < book.chapters.length; i++) {
       final chHref = book.chapters[i].href.toLowerCase();
-      if (chHref == file || chHref.endsWith(file)) return i;
+      // по имени файла целиком: «ch1.xhtml» ≠ «xch1.xhtml»
+      if (chHref == file || chHref.endsWith('/$file')) return i;
     }
     return -1;
   }

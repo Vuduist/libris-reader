@@ -165,13 +165,15 @@ class _ReaderBlockViewState extends State<ReaderBlockView> {
         top: isContinuation ? 0 : blockSpacingBefore(block),
         left: block.type == BlockType.epigraph ? 32 : 0,
       ),
+      // подсветка озвучиваемого абзаца — без внутренних отступов:
+      // они сужали текст, абзац переносился иначе, чем посчитал
+      // пагинатор, и в постраничном режиме строки обрезались
       child: widget.highlighted
-          ? Container(
+          ? DecoratedBox(
               decoration: BoxDecoration(
                 color: theme.colorScheme.primary.withValues(alpha: 0.16),
                 borderRadius: BorderRadius.circular(6),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
               child: textWidget,
             )
           : textWidget,

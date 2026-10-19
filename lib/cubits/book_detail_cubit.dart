@@ -5,6 +5,7 @@ import '../models/library_models.dart';
 import '../models/opds_models.dart';
 import '../services/library_storage.dart';
 import '../services/opds_service.dart';
+import '../services/reader/book_loader.dart';
 
 class BookDetailState extends Equatable {
   final BookEntry book;
@@ -60,8 +61,10 @@ class BookDetailCubit extends Cubit<BookDetailState> {
     _safeEmit(state.copyWith(
         downloading: true, progress: () => 0, error: () => null));
     try {
-      final bytes = await _opds.downloadFile(link.url,
+      final raw = await _opds.downloadFile(link.url,
           onProgress: (p) => _safeEmit(state.copyWith(progress: () => p)));
+      // djvu+zip, doc+zip и т.п. — на диск кладём сам файл, а не архив
+      final bytes = unpackBookArchive(raw, format);
       final path =
           await _storage.saveBookFile(state.book.id, format, bytes);
       // обложку сохраняем в файл обязательно

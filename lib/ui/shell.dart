@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'discover/discover_page.dart';
 import 'library/library_page.dart';
 import 'settings/settings_page.dart';
+import 'update/update_dialog.dart';
 
 /// Главная оболочка: Discover / Library / Настройки с «пилюлей» на активном табе.
 class Shell extends StatefulWidget {
@@ -14,6 +15,18 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int _index = 0;
+  static bool _updateChecked = false; // один раз за сессию
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_updateChecked) {
+      _updateChecked = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) checkForUpdatesBackground(context);
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -20,18 +20,33 @@ class HtmlBlocksParser {
 
   void _walkBlock(dom.Element el, List<ReaderBlock> out,
       {required bool insideEpigraph}) {
+    final textType = insideEpigraph ? BlockType.epigraph : BlockType.paragraph;
+    // Подряд идущие текст и inline-элементы (`<div>Текст <i>курсив</i>!</div>`)
+    // — один абзац, а не по абзацу на каждый кусок.
+    final inline = <dom.Node>[];
+    void flushInline() {
+      if (inline.isEmpty) return;
+      final spans = <ReaderSpan>[];
+      for (final n in inline) {
+        _walkInline(n, spans, const _InlineStyle());
+      }
+      inline.clear();
+      final cleaned = _trimSpans(spans);
+      if (cleaned.isNotEmpty) out.add(ReaderBlock(textType, cleaned));
+    }
+
     for (final node in el.nodes) {
       if (node is dom.Text) {
-        final t = _collapse(node.text);
-        if (t.trim().isNotEmpty) {
-          out.add(ReaderBlock(
-              insideEpigraph ? BlockType.epigraph : BlockType.paragraph,
-              [ReaderSpan(t)]));
-        }
+        inline.add(node);
         continue;
       }
       if (node is! dom.Element) continue;
       final tag = node.localName ?? '';
+      if (!_knownBlockTags.contains(tag) && !_hasBlockChildren(node)) {
+        inline.add(node);
+        continue;
+      }
+      flushInline();
 
       if (tag == 'img') {
         _addImage(node, out);
@@ -53,9 +68,11 @@ class HtmlBlocksParser {
           _addTextBlock(node, BlockType.h3, out);
           break;
         case 'p':
-          _addTextBlock(
-              node, insideEpigraph ? BlockType.epigraph : BlockType.paragraph,
-              out);
+          _addTextBlock(node, textType, out);
+          // <p><img/></p> — частый способ вставить иллюстрацию
+          for (final img in node.getElementsByTagName('img')) {
+            _addImage(img, out);
+          }
           break;
         case 'blockquote':
           _walkBlock(node, out, insideEpigraph: true);
@@ -92,16 +109,19 @@ class HtmlBlocksParser {
           }
           break;
         default:
-          if (_hasBlockChildren(node)) {
-            _walkBlock(node, out, insideEpigraph: insideEpigraph);
-          } else {
-            _addTextBlock(node,
-                insideEpigraph ? BlockType.epigraph : BlockType.paragraph,
-                out);
-          }
+          // сюда попадают только элементы с блочными детьми
+          _walkBlock(node, out, insideEpigraph: insideEpigraph);
       }
     }
+    flushInline();
   }
+
+  /// Теги, которые обрабатываются как блоки (см. switch в [_walkBlock]).
+  static const _knownBlockTags = {
+    'img', 'svg', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote',
+    'hr', 'script', 'style', 'head', 'div', 'section', 'body', 'article',
+    'aside', 'main', 'ul', 'ol',
+  };
 
   static const _blockTags = {
     'p', 'div', 'section', 'article', 'aside', 'main', 'blockquote',
@@ -205,8 +225,13 @@ class HtmlBlocksParser {
     return list.where((s) => s.text.isNotEmpty).toList();
   }
 
+  // \u043F\u0435\u0440\u0435\u0432\u043E\u0434\u044B \u0441\u0442\u0440\u043E\u043A \u0432 \u0438\u0441\u0445\u043E\u0434\u043D\u0438\u043A\u0435 HTML \u2014 \u0442\u043E\u0436\u0435 \u043F\u0440\u043E\u0431\u0435\u043B\u044B (\u0438\u043D\u0430\u0447\u0435 \u0442\u0435\u043A\u0441\u0442,
+  // \u0441\u0432\u0451\u0440\u0441\u0442\u0430\u043D\u043D\u044B\u0439 \u0441 \u043F\u0435\u0440\u0435\u043D\u043E\u0441\u0430\u043C\u0438, \u0440\u0432\u0451\u0442\u0441\u044F \u043F\u043E\u0441\u0440\u0435\u0434\u0438 \u043F\u0440\u0435\u0434\u043B\u043E\u0436\u0435\u043D\u0438\u044F); \u044F\u0432\u043D\u044B\u0435
+  // \u043F\u0435\u0440\u0435\u043D\u043E\u0441\u044B \u043F\u0440\u0438\u0445\u043E\u0434\u044F\u0442 \u0438\u0437 <br>
+  static final _spaces = RegExp(r'[ \t\r\n\f]+');
+
   static String _collapse(String s) =>
-      s.replaceAll('\u00A0', ' ').replaceAll(RegExp(r'[ \t]+'), ' ');
+      s.replaceAll('\u00A0', ' ').replaceAll(_spaces, ' ');
 }
 
 class _InlineStyle {

@@ -151,7 +151,7 @@ class _BookDetailView extends StatelessWidget {
       );
     }
     final formats = <String>[];
-    for (final f in ['epub', 'fb2', 'pdf', 'djvu']) {
+    for (final f in ['epub', 'fb2', 'docx', 'pdf', 'doc', 'djvu']) {
       if (state.book.downloads.any((d) => d.format == f)) {
         formats.add(f);
       }

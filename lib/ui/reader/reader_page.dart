@@ -427,6 +427,7 @@ class _PagedChapterState extends State<_PagedChapter> {
   int _lastTtsBlock = -2;
   bool _edgeNavArmed = false; // свайп за край главы: один раз за жест
   double _edgeAccum = 0; // накопленный overscroll текущего жеста
+  DateTime _pointerDownAt = DateTime.now(); // начало жеста (долгое нажатие)
 
   /// Страница, на которой начинается блок (или впервые встречается).
   int _pageForBlock(List<ReaderPageData> pages, int blockIndex) {
@@ -518,13 +519,24 @@ class _PagedChapterState extends State<_PagedChapter> {
                 onPointerDown: (_) {
                   _edgeAccum = 0;
                   _edgeNavArmed = true; // перевооружаем на новый жест
+                  _pointerDownAt = DateTime.now();
                 },
                 onPointerMove: (e) {
                   // свайп за край главы: накопление драга по X;
                   // влево на последней странице — след. глава,
                   // вправо на первой — предыдущая
+                  if (!_edgeNavArmed) return;
+                  // палец сначала стоял на месте — это долгое нажатие
+                  // (выделение текста), а не свайп: тянуть ручки
+                  // выделения не должно листать главы
+                  if (_edgeAccum.abs() < 12 &&
+                      DateTime.now().difference(_pointerDownAt) >
+                          const Duration(milliseconds: 400)) {
+                    _edgeNavArmed = false;
+                    return;
+                  }
                   _edgeAccum += e.delta.dx;
-                  if (!_edgeNavArmed || _edgeAccum.abs() < 70) return;
+                  if (_edgeAccum.abs() < 70) return;
                   if (_edgeAccum < 0 &&
                       _currentPage >= pages.length - 1 &&
                       state.chapterIndex < book.chapters.length - 1) {
@@ -542,7 +554,11 @@ class _PagedChapterState extends State<_PagedChapter> {
                   itemCount: pages.length,
                   onPageChanged: (i) {
                     _currentPage = i;
-                    _edgeAccum = 0; // новая страница — новый отсчёт драга
+                    // страница сменилась посреди жеста: этот же жест не
+                    // должен ещё и перелистнуть главу (последнюю страницу
+                    // иначе можно проскочить, не увидев)
+                    _edgeAccum = 0;
+                    _edgeNavArmed = false;
                     cubit.setPageIndex(i);
                     setState(() {});
                   },

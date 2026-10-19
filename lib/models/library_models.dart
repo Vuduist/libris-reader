@@ -32,7 +32,12 @@ class LibraryBook {
 
   String get authorsText => authors.join(', ');
 
-  bool get isReadable => format == 'epub' || format == 'fb2' || format == 'pdf';
+  /// Открывается встроенной текстовой читалкой (PDF — отдельной).
+  bool get isReadable =>
+      format == 'epub' ||
+      format == 'fb2' ||
+      format == 'docx' ||
+      format == 'doc';
 
   bool get isDjvu => format == 'djvu';
 

@@ -24,26 +24,46 @@ class ReaderPageData {
   const ReaderPageData(this.slices);
 }
 
+/// Стиль текста блока — общий для пагинатора и рендера.
+/// letterSpacing задан явно: иначе SelectableText подмешивает из темы
+/// (Material 3 bodyMedium) 0.25, а TextPainter пагинатора — нет, и
+/// отрисованный текст выходит шире измеренного.
 TextStyle blockTextStyle(ReaderBlock block, double fontSize) {
   switch (block.type) {
     case BlockType.h1:
       return TextStyle(
-          fontSize: fontSize + 8, fontWeight: FontWeight.bold, height: 1.3);
+          fontSize: fontSize + 8,
+          fontWeight: FontWeight.bold,
+          height: 1.3,
+          letterSpacing: 0);
     case BlockType.h2:
       return TextStyle(
-          fontSize: fontSize + 5, fontWeight: FontWeight.bold, height: 1.3);
+          fontSize: fontSize + 5,
+          fontWeight: FontWeight.bold,
+          height: 1.3,
+          letterSpacing: 0);
     case BlockType.h3:
       return TextStyle(
-          fontSize: fontSize + 2, fontWeight: FontWeight.bold, height: 1.3);
+          fontSize: fontSize + 2,
+          fontWeight: FontWeight.bold,
+          height: 1.3,
+          letterSpacing: 0);
     case BlockType.epigraph:
       return TextStyle(
-          fontSize: fontSize, fontStyle: FontStyle.italic, height: 1.45);
+          fontSize: fontSize,
+          fontStyle: FontStyle.italic,
+          height: 1.45,
+          letterSpacing: 0);
     case BlockType.paragraph:
     case BlockType.image:
     case BlockType.spacer:
-      return TextStyle(fontSize: fontSize, height: 1.45);
+      return TextStyle(fontSize: fontSize, height: 1.45, letterSpacing: 0);
   }
 }
+
+/// SelectableText (EditableText) раскладывает текст в ширину минус
+/// место под курсор (1 + ширина курсора 2). Пагинатор меряет так же.
+const double selectableCaretMargin = 3;
 
 double blockSpacingBefore(ReaderBlock block) {
   switch (block.type) {
@@ -118,7 +138,7 @@ class Paginator {
       }
 
       final text = block.plainText;
-      final w = blockWidth(block, width);
+      final w = blockWidth(block, width) - selectableCaretMargin;
       var pos = 0;
       var firstChunk = true;
 

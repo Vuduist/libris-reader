@@ -115,33 +115,48 @@ class OpdsParser {
     );
   }
 
+  /// Формат по MIME-типу ссылки. Флибуста пишет тип как
+  /// `application/<расширение>[+zip]` (fb2+zip, djvu+zip, doc, pdf…),
+  /// оригиналы при этом лежат по `/b/<id>/download` — по ссылке формат
+  /// не понять, поэтому опираемся на тип.
   String? _formatOf(String type, String href) {
-    switch (type) {
-      case 'application/epub+zip':
+    var t = type.toLowerCase().split(';').first.trim();
+    if (t.startsWith('application/')) t = t.substring('application/'.length);
+    if (t.endsWith('+zip') && t != 'epub+zip') t = t.substring(0, t.length - 4);
+    switch (t) {
+      case 'epub+zip':
+      case 'epub':
         return 'epub';
-      case 'application/fb2+zip':
-      case 'application/fb2':
+      case 'fb2':
+      case 'x-fictionbook':
+      case 'x-fictionbook+xml':
         return 'fb2';
-      case 'application/html+zip':
+      case 'html':
         return 'html';
-      case 'application/txt+zip':
+      case 'txt':
         return 'txt';
-      case 'application/rtf+zip':
+      case 'rtf':
         return 'rtf';
-      case 'application/x-mobipocket-ebook':
+      case 'x-mobipocket-ebook':
+      case 'mobi':
         return 'mobi';
-      case 'application/pdf':
+      case 'pdf':
         return 'pdf';
-      case 'application/djvu':
-      case 'application/x-djvu':
-      case 'image/vnd.djvu':
-      case 'image/x-djvu':
+      case 'djvu':
+      case 'x-djvu':
+      case 'vnd.djvu':
         return 'djvu';
+      case 'msword':
+      case 'doc':
+        return 'doc';
+      case 'vnd.openxmlformats-officedocument.wordprocessingml.document':
+      case 'docx':
+        return 'docx';
     }
-    if (href.contains('/pdf')) return 'pdf';
-    if (href.contains('/djvu')) return 'djvu';
-    if (href.contains('/epub')) return 'epub';
-    if (href.contains('/fb2')) return 'fb2';
+    final path = href.toLowerCase();
+    for (final f in ['epub', 'fb2', 'pdf', 'djvu', 'docx', 'doc']) {
+      if (path.endsWith('/$f') || path.endsWith('.$f')) return f;
+    }
     return null;
   }
 
