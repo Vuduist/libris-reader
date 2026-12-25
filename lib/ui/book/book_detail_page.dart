@@ -156,6 +156,20 @@ class _BookDetailView extends StatelessWidget {
         formats.add(f);
       }
     }
+    if (state.loadingDetails) {
+      return const Column(children: [
+        CircularProgressIndicator(),
+        SizedBox(height: 8),
+        Text('Загружаю описание и форматы…'),
+      ]);
+    }
+    if (state.book.partial) {
+      return OutlinedButton.icon(
+        onPressed: () => context.read<BookDetailCubit>().loadDetails(),
+        icon: const Icon(Icons.refresh),
+        label: const Text('Сервер не ответил. Повторить'),
+      );
+    }
     if (formats.isEmpty) {
       return const Text('Нет доступных форматов для скачивания',
           textAlign: TextAlign.center);

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:intl/intl.dart';
 
+import '../../cubits/catalog_cubit.dart';
 import '../../cubits/settings_cubit.dart';
 import '../update/update_dialog.dart';
 
@@ -118,6 +120,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ]),
               ),
+              _section(context, 'Быстрый поиск', const _LocalCatalogTile()),
               _section(
                 context,
                 'О приложении',
@@ -158,5 +161,50 @@ class _SettingsPageState extends State<SettingsPage> {
         Card(child: child),
       ],
     );
+  }
+}
+
+/// Поиск по списку книг на устройстве: включить, обновить, удалить.
+class _LocalCatalogTile extends StatelessWidget {
+  const _LocalCatalogTile();
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<CatalogCubit, CatalogState>(builder: (context, state) {
+      final cubit = context.read<CatalogCubit>();
+      final updatedAt = state.updatedAt;
+      final progress = state.progress;
+      final String status;
+      if (state.downloading) {
+        status = progress == null
+            ? 'Распаковка…'
+            : 'Скачивание… ${(progress * 100).toStringAsFixed(0)}%';
+      } else if (updatedAt != null) {
+        status = 'Список книг от ${DateFormat('dd.MM.yyyy').format(updatedAt)}';
+      } else {
+        status = 'Скачает список книг Флибусты (около 30 МБ, '
+            'на устройстве займёт 120 МБ)';
+      }
+      return Column(children: [
+        SwitchListTile(
+          value: state.downloading || updatedAt != null,
+          onChanged: (on) => on ? cubit.download() : cubit.remove(),
+          title: const Text('Искать без сервера'),
+          subtitle: Text(status),
+        ),
+        if (state.downloading) LinearProgressIndicator(value: progress),
+        if (state.error != null)
+          ListTile(
+            leading: const Icon(Icons.error_outline),
+            title: Text(state.error!),
+          ),
+        if (updatedAt != null && !state.downloading)
+          ListTile(
+            leading: const Icon(Icons.refresh),
+            title: const Text('Обновить список'),
+            onTap: cubit.download,
+          ),
+      ]);
+    });
   }
 }

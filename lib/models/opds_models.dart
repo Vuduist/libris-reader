@@ -36,6 +36,9 @@ class BookEntry {
   final String? coverUrl;
   final List<DownloadLink> downloads;
 
+  /// Книга из локального списка: обложка, аннотация и форматы ещё не известны.
+  final bool partial;
+
   const BookEntry({
     required this.id,
     required this.title,
@@ -47,6 +50,7 @@ class BookEntry {
     this.annotation = '',
     this.coverUrl,
     this.downloads = const [],
+    this.partial = false,
   });
 
   String get authorsText => authors.map((a) => a.name).join(', ');

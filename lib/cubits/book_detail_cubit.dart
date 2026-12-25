@@ -13,6 +13,7 @@ class BookDetailState extends Equatable {
   final bool downloading;
   final double? progress; // 0..1, null — размер неизвестен (indeterminate)
   final String? error;
+  final bool loadingDetails; // обложка, аннотация и форматы ещё едут
 
   const BookDetailState({
     required this.book,
@@ -20,16 +21,20 @@ class BookDetailState extends Equatable {
     this.downloading = false,
     this.progress = 0,
     this.error,
+    this.loadingDetails = false,
   });
 
   BookDetailState copyWith({
+    BookEntry? book,
+    bool? loadingDetails,
     LibraryBook? Function()? libraryBook,
     bool? downloading,
     double? Function()? progress,
     String? Function()? error,
   }) =>
       BookDetailState(
-        book: book,
+        book: book ?? this.book,
+        loadingDetails: loadingDetails ?? this.loadingDetails,
         libraryBook: libraryBook != null ? libraryBook() : this.libraryBook,
         downloading: downloading ?? this.downloading,
         progress: progress != null ? progress() : this.progress,
@@ -37,7 +42,7 @@ class BookDetailState extends Equatable {
       );
 
   @override
-  List<Object?> get props => [book, libraryBook, downloading, progress, error];
+  List<Object?> get props => [book, libraryBook, downloading, progress, error, loadingDetails];
 }
 
 class BookDetailCubit extends Cubit<BookDetailState> {
@@ -46,7 +51,20 @@ class BookDetailCubit extends Cubit<BookDetailState> {
 
   BookDetailCubit(this._opds, this._storage, BookEntry book)
       : super(BookDetailState(
-            book: book, libraryBook: _storage.getBook(book.id)));
+            book: book, libraryBook: _storage.getBook(book.id))) {
+    if (book.partial) loadDetails();
+  }
+
+  Future<void> loadDetails() async {
+    if (state.loadingDetails) return;
+    _safeEmit(state.copyWith(loadingDetails: true, error: () => null));
+    try {
+      final book = await _opds.fetchDetails(state.book);
+      _safeEmit(state.copyWith(book: book, loadingDetails: false));
+    } catch (e) {
+      _safeEmit(state.copyWith(loadingDetails: false, error: () => e.toString()));
+    }
+  }
 
   void _safeEmit(BookDetailState next) {
     if (!isClosed) emit(next);

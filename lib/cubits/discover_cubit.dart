@@ -6,7 +6,7 @@ import '../services/livelib_service.dart';
 import '../services/opds_service.dart';
 
 class DiscoverState extends Equatable {
-  final bool loading;
+  final bool loading; // грузятся новинки
   final String? error;
   final List<BookEntry> newReleases;
   final List<LiveLibBook> bestsellers;
@@ -41,27 +41,38 @@ class DiscoverCubit extends Cubit<DiscoverState> {
 
   DiscoverCubit(this._opds, this._livelib) : super(const DiscoverState());
 
+  int _requestId = 0;
+
+  /// Секции грузятся одновременно и показываются по мере готовности:
+  /// медленный LiveLib не держит новинки, и наоборот.
   Future<void> load() async {
+    final id = ++_requestId;
     emit(state.copyWith(loading: true, error: () => null));
-    String? error;
-    List<BookEntry> releases = state.newReleases;
-    List<LiveLibBook> top = state.bestsellers;
+    await Future.wait([_loadReleases(id), _loadBestsellers(id)]);
+  }
+
+  bool _isStale(int id) => isClosed || id != _requestId;
+
+  Future<void> _loadReleases(int id) async {
     try {
-      releases = (await _opds.newReleases()).books;
+      final feed = await _opds.newReleases();
+      if (_isStale(id)) return;
+      emit(state.copyWith(loading: false, newReleases: feed.books));
     } catch (e) {
-      error = e.toString();
+      if (_isStale(id)) return;
+      emit(state.copyWith(loading: false, error: () => e.toString()));
     }
+  }
+
+  Future<void> _loadBestsellers(int id) async {
+    List<LiveLibBook> top;
     try {
       top = await _livelib.fetchTop(limit: 20);
     } catch (_) {
       // при любой ошибке секция бестселлеров просто скрывается
       top = const [];
     }
-    emit(state.copyWith(
-      loading: false,
-      error: () => error,
-      newReleases: releases,
-      bestsellers: top,
-    ));
+    if (_isStale(id)) return;
+    emit(state.copyWith(bestsellers: top));
   }
 }

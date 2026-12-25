@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
@@ -33,10 +35,15 @@ class LiveLibService {
     if (resp.statusCode != 200) {
       throw Exception('LiveLib HTTP ${resp.statusCode}');
     }
-    return parse(resp.body, limit: limit);
+    return _parseInBackground(resp.body, limit);
   }
 
-  List<LiveLibBook> parse(String htmlText, {int limit = 20}) {
+  /// Страница весит ~800 КБ — разбор в UI-изоляте подвешивал бы интерфейс.
+  /// Статический метод, чтобы замыкание не тянуло в изолят http-клиент.
+  static Future<List<LiveLibBook>> _parseInBackground(String html, int limit) =>
+      Isolate.run(() => parse(html, limit: limit));
+
+  static List<LiveLibBook> parse(String htmlText, {int limit = 20}) {
     final doc = html_parser.parse(htmlText);
     final result = <LiveLibBook>[];
 
@@ -83,7 +90,7 @@ class LiveLibService {
 
   /// Поднимается от ссылки-названия до блока карточки,
   /// содержащего рейтинг / обложку.
-  dom.Element? _findContainer(dom.Element titleLink) {
+  static dom.Element? _findContainer(dom.Element titleLink) {
     dom.Element? el = titleLink.parent;
     for (var i = 0; i < 8 && el != null; i++) {
       if (el.querySelector('div.book-item__rating') != null ||

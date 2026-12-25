@@ -8,6 +8,7 @@ import '../../cubits/search_cubit.dart';
 import '../../cubits/settings_cubit.dart';
 import '../../models/opds_models.dart';
 import '../../services/livelib_service.dart';
+import '../../services/local_catalog.dart';
 import '../../services/opds_service.dart';
 import '../author/author_page.dart';
 import '../book/book_detail_page.dart';
@@ -75,10 +76,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
                   padding: const EdgeInsets.all(16),
                   child: TextField(
                     controller: _searchController,
+                    onTap: () => context.read<OpdsService>().warmUp(),
                     onChanged: (q) => _onQueryChanged(context, q),
                     textInputAction: TextInputAction.search,
-                    onSubmitted: (q) =>
-                        context.read<SearchCubit>().search(q),
+                    onSubmitted: (q) {
+                      // иначе таймер запустит тот же поиск второй раз
+                      _debounce?.cancel();
+                      context.read<SearchCubit>().search(q);
+                    },
                     decoration: InputDecoration(
                       hintText: 'Search books, authors...',
                       prefixIcon: const Icon(Icons.search),
@@ -87,6 +92,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           : IconButton(
                               icon: const Icon(Icons.close),
                               onPressed: () {
+                                _debounce?.cancel();
                                 _searchController.clear();
                                 context.read<SearchCubit>().search('');
                                 setState(() {});
@@ -123,7 +129,9 @@ class _DiscoverHome extends StatelessWidget {
   Widget build(BuildContext context) {
     return BlocBuilder<DiscoverCubit, DiscoverState>(
       builder: (context, state) {
-        if (state.loading && state.newReleases.isEmpty) {
+        if (state.loading &&
+            state.newReleases.isEmpty &&
+            state.bestsellers.isEmpty) {
           return const Center(child: CircularProgressIndicator());
         }
         return RefreshIndicator(
@@ -139,21 +147,23 @@ class _DiscoverHome extends StatelessWidget {
                 title: 'Новые релизы',
                 child: SizedBox(
                   height: 235,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    itemCount: state.newReleases.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 12),
-                    itemBuilder: (context, i) {
-                      final b = state.newReleases[i];
-                      return BookCardSmall(
-                        title: b.title,
-                        author: b.authorsText,
-                        coverUrl: b.coverUrl,
-                        onTap: () => _openBook(context, b),
-                      );
-                    },
-                  ),
+                  child: state.loading && state.newReleases.isEmpty
+                      ? const Center(child: CircularProgressIndicator())
+                      : ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          itemCount: state.newReleases.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 12),
+                          itemBuilder: (context, i) {
+                            final b = state.newReleases[i];
+                            return BookCardSmall(
+                              title: b.title,
+                              author: b.authorsText,
+                              coverUrl: b.coverUrl,
+                              onTap: () => _openBook(context, b),
+                            );
+                          },
+                        ),
                 ),
               ),
               if (state.bestsellers.isNotEmpty)
@@ -207,15 +217,15 @@ class _DiscoverHome extends StatelessWidget {
       if (dialogOpen) navigator.pop();
     }
     try {
-      final feed = await context.read<OpdsService>().searchBooks(title);
+      final book = await context.read<OpdsService>().findBook(title);
       closeDialog();
-      if (feed.books.isEmpty) {
+      if (book == null) {
         messenger.showSnackBar(
             const SnackBar(content: Text('Книга не найдена на Флибусте')));
         return;
       }
       navigator.push(MaterialPageRoute(
-          builder: (_) => BookDetailPage(book: feed.books.first)));
+          builder: (_) => BookDetailPage(book: book)));
     } catch (e) {
       closeDialog();
       messenger.showSnackBar(SnackBar(content: Text('Ошибка поиска: $e')));
@@ -380,7 +390,8 @@ class _SearchResults extends StatelessWidget {
               : (isAuthor ? const Text('Автор') : null),
           trailing: const Icon(Icons.chevron_right),
           onTap: () {
-            if (isAuthor) {
+            // у автора из локального списка нет номера — сразу его книги
+            if (isAuthor && !nav.href.startsWith(LocalCatalog.scheme)) {
               Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) =>
                       AuthorPage(authorId: _authorId(nav.href), name: nav.title)));
