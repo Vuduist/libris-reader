@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../cubits/catalog_cubit.dart';
 import '../../cubits/settings_cubit.dart';
+import '../../services/shared_library_sync.dart';
 import '../update/update_dialog.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -121,6 +122,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ]),
               ),
               _section(context, 'Быстрый поиск', const _LocalCatalogTile()),
+              _section(context, 'Общая библиотека', const _SharedLibraryTile()),
               _section(
                 context,
                 'О приложении',
@@ -206,5 +208,40 @@ class _LocalCatalogTile extends StatelessWidget {
           ),
       ]);
     });
+  }
+}
+
+/// Общая библиотека с виджетом Omalauncher: выбрать папку, отключить.
+class _SharedLibraryTile extends StatelessWidget {
+  const _SharedLibraryTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final sync = context.read<SharedLibrarySync>();
+    return ValueListenableBuilder(
+      valueListenable: sync.status,
+      builder: (context, status, _) => Column(children: [
+        SwitchListTile(
+          value: status.folder != null,
+          onChanged: (on) => on ? sync.connect() : sync.disconnect(),
+          title: const Text('Виджет Omalauncher'),
+          subtitle: Text(status.folder == null
+              ? 'Общие книги и место чтения. Выберите папку Documents/Libris'
+              : 'Папка ${status.folder}'),
+        ),
+        if (status.busy) const LinearProgressIndicator(),
+        if (status.error != null)
+          ListTile(
+            leading: const Icon(Icons.error_outline),
+            title: Text(status.error!),
+          ),
+        if (status.folder != null && !status.busy)
+          ListTile(
+            leading: const Icon(Icons.sync),
+            title: const Text('Синхронизировать сейчас'),
+            onTap: sync.sync,
+          ),
+      ]),
+    );
   }
 }

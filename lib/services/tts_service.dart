@@ -200,41 +200,6 @@ class TtsService {
     } catch (_) {}
   }
 
-  /// Делит длинный абзац на куски по предложениям (≤ [maxUtteranceLength]).
-  static List<String> splitForTts(String text) {
-    final t = text.trim();
-    if (t.length <= maxUtteranceLength) return [t];
-    final parts = <String>[];
-    final sentenceEnd = RegExp(r'(?<=[.!?…])\s+');
-    final sentences = t.split(sentenceEnd);
-    final buf = StringBuffer();
-    void flush() {
-      final s = buf.toString().trim();
-      if (s.isNotEmpty) parts.add(s);
-      buf.clear();
-    }
-
-    for (final sentence in sentences) {
-      if (sentence.length > maxUtteranceLength) {
-        flush();
-        // режем принудительно по пробелам
-        var rest = sentence;
-        while (rest.length > maxUtteranceLength) {
-          var cut = rest.lastIndexOf(' ', maxUtteranceLength);
-          if (cut < maxUtteranceLength ~/ 2) cut = maxUtteranceLength;
-          parts.add(rest.substring(0, cut).trim());
-          rest = rest.substring(cut).trimLeft();
-        }
-        if (rest.isNotEmpty) buf.write(rest);
-        continue;
-      }
-      if (buf.length + sentence.length + 1 > maxUtteranceLength) flush();
-      if (buf.isNotEmpty) buf.write(' ');
-      buf.write(sentence);
-    }
-    flush();
-    return parts;
-  }
 }
 
 class TtsException implements Exception {

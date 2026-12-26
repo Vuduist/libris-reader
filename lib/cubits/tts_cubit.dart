@@ -4,6 +4,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../models/reader_models.dart';
+import '../services/tts_queue.dart';
 import '../services/tts_service.dart';
 import 'reader_cubit.dart';
 import 'settings_cubit.dart';
@@ -72,13 +73,6 @@ class TtsState extends Equatable {
       ];
 }
 
-class _TtsItem {
-  final int blockIndex;
-  final String text;
-
-  const _TtsItem(this.blockIndex, this.text);
-}
-
 class TtsCubit extends Cubit<TtsState> {
   final TtsService _tts;
   final SettingsCubit _settings;
@@ -86,7 +80,7 @@ class TtsCubit extends Cubit<TtsState> {
 
   List<TtsVoice> availableVoices = const [];
 
-  List<_TtsItem> _queue = const [];
+  List<TtsItem> _queue = const [];
   int _generation = 0;
   int _consecutiveErrors = 0;
   Timer? _sleepTimer;
@@ -97,32 +91,6 @@ class TtsCubit extends Cubit<TtsState> {
           voiceName: _settings.state.ttsVoice,
         ));
 
-  // ---- построение очереди ----
-
-  List<_TtsItem> _buildQueue(ReaderChapter chapter) {
-    final out = <_TtsItem>[];
-    for (var i = 0; i < chapter.blocks.length; i++) {
-      final block = chapter.blocks[i];
-      switch (block.type) {
-        case BlockType.h1:
-        case BlockType.h2:
-        case BlockType.h3:
-        case BlockType.paragraph:
-        case BlockType.epigraph:
-          final text = block.plainText.trim();
-          if (text.isEmpty) continue;
-          for (final part in TtsService.splitForTts(text)) {
-            out.add(_TtsItem(i, part));
-          }
-          break;
-        case BlockType.image:
-        case BlockType.spacer:
-          break;
-      }
-    }
-    return out;
-  }
-
   /// Язык книги — по выборке текста из всех глав (считается один раз).
   String? _bookLanguage;
 
@@ -130,31 +98,9 @@ class TtsCubit extends Cubit<TtsState> {
   /// книги: раньше любая глава без кириллицы переключала движок на en-US,
   /// и чтение шло чужим голосом.
   String _languageFor(ReaderBook book, ReaderChapter chapter) {
-    _bookLanguage ??= _detectLanguage(book.chapters, 20000) ?? 'ru-RU';
-    final own = _detectLanguage([chapter], 3000, minLetters: 200);
+    _bookLanguage ??= detectLanguage(book.chapters, 20000) ?? 'ru-RU';
+    final own = detectLanguage([chapter], 3000, minLetters: 200);
     return own ?? _bookLanguage!;
-  }
-
-  static final _cyrillic = RegExp(r'[а-яА-ЯёЁ]');
-  static final _latin = RegExp(r'[a-zA-Z]');
-
-  static String? _detectLanguage(List<ReaderChapter> chapters, int limit,
-      {int minLetters = 1}) {
-    var cyr = 0, lat = 0, seen = 0;
-    outer:
-    for (final ch in chapters) {
-      for (final b in ch.blocks) {
-        final text = b.plainText;
-        cyr += _cyrillic.allMatches(text).length;
-        lat += _latin.allMatches(text).length;
-        seen += text.length;
-        if (seen > limit) break outer;
-      }
-    }
-    if (cyr + lat < minLetters) return null;
-    // русский, если кириллицы хотя бы четверть от латиницы (термины,
-    // цитаты и имена латиницей не должны переключать язык)
-    return cyr * 4 >= lat ? 'ru-RU' : 'en-US';
   }
 
   // ---- управление режимом ----
@@ -192,7 +138,8 @@ class TtsCubit extends Cubit<TtsState> {
     final book = _reader.state.book;
     if (book == null || chapterIndex >= book.chapters.length) return;
     final chapter = book.chapters[chapterIndex];
-    _queue = _buildQueue(chapter);
+    _queue =
+        buildTtsQueue(chapter, maxLength: TtsService.maxUtteranceLength);
     _tts.setLanguage(_languageFor(book, chapter));
     emit(state.copyWith(
       status: TtsStatus.playing,

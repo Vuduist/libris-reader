@@ -1,0 +1,380 @@
+// Libris Reader как виджет: новинки на плитке; по тапу — новинки, поиск (книги, авторы, серии), полка и читалка.
+// Каждый запрос уходит сразу на два адреса каталога, показывается первый непустой ответ: сервер часто
+// отвечает по нескольку секунд, а какой из адресов окажется быстрее, заранее не известно.
+// Каталогу Linux не нужен. Полка, читалка и озвучка работают через ~/.local/bin/libris (omalauncher/ в
+// репозитории приложения): книги и место чтения общие с приложением Libris Reader, папка Documents/Libris.
+widget "libris" {
+  page: 1
+  order: 5
+  size: 6x3
+  minSize: 3x2
+  meta { description: "Libris Reader: new books, search by title, author or series, a library shared with the app, a reader and speech"; version: "2.0"; license: "MIT"; category: "reading"; owl: 17 }
+
+  state tab = "new"            // new, search, shelf
+  state kind = "books"         // что искать: books, authors, sequences
+  state query = ""
+  state page = 0
+  state list = null            // открытый автор или серия: {kind, id, title}
+  state book = null            // открытая книга
+  state reading = null         // книга в читалке
+  state asked = null           // что сейчас скачивается в библиотеку
+  state chapters = false       // открыто содержание
+  state voices = false
+  state voice = "dmitri" persist
+  state rate = 1 persist
+  state sleep = 0
+  state shelf = [] persist     // полка и места виджета 1.0: один раз переезжают в общую библиотеку
+  state places = {} persist
+  state textSize = 16 persist
+
+  // Полученные страницы каталога по ключу, чтобы «назад» не ждало сервер. Живут, пока жив виджет.
+  state pages = {}
+  state emptyA = ""
+  state emptyB = ""
+  state failA = ""
+  state failB = ""
+
+  let key = list != null ? "${list.kind}:${list.id}:${page}" : tab == "search" && query != "" ? "${kind}:${query}:${page}" : ""
+  // Пока ответа нет, спрашиваем; как только один адрес ответил, null обрывает второй запрос.
+  let want = key != "" && !contains(keys(pages), key)
+
+  source a = http(!want ? null
+    : list == null ? "https://flibusta.is/opds/search?searchType=${enc(kind)}&searchTerm=${enc(query)}&pageNumber=${int(page)}"
+    : list.kind == "author" ? "https://flibusta.is/opds/author/${enc(list.id)}/time/${int(page)}"
+    : "https://flibusta.is/opds/sequencebooks/${enc(list.id)}/${int(page)}") every 6h timeout 25s status
+  source b = http(!want ? null
+    : list == null ? "https://flibusta.site/opds/search?searchType=${enc(kind)}&searchTerm=${enc(query)}&pageNumber=${int(page)}"
+    : list.kind == "author" ? "https://flibusta.site/opds/author/${enc(list.id)}/time/${int(page)}"
+    : "https://flibusta.site/opds/sequencebooks/${enc(list.id)}/${int(page)}") every 6h timeout 25s status
+  source newA = http("https://flibusta.is/opds/new/0/new") every 1h timeout 25s status
+  source newB = http("https://flibusta.site/opds/new/0/new") every 1h timeout 25s status
+
+  // Перегруженный сервер порой отдаёт пустую ленту вместо результатов: верим ей, только если пусто на обоих.
+  on a first {
+    if value.ok && contains(value.out, "<entry>") { pages = set(pages, key, value.out) }
+    else if value.ok { emptyA = key } else { failA = key }
+  }
+  on b first {
+    if value.ok && contains(value.out, "<entry>") { pages = set(pages, key, value.out) }
+    else if value.ok { emptyB = key } else { failB = key }
+  }
+  let doneA = emptyA == key || failA == key
+  let doneB = emptyB == key || failB == key
+  let failed = want && failA == key && failB == key
+  let nothing = want && !failed && doneA && doneB
+
+  let newXml = newA.ok && contains(newA.out, "<entry>") ? newA.out : newB.ok ? newB.out : ""
+  let newBooks = split(newXml, "<entry>").drop(1).map(e => {
+    id: match(e, "href=\"/b/(\\d+)")[0],
+    title: replace(replace(replace(replace(match(e, "<title>([^<]*)")[0] ?? "", "&quot;", "\""), "&#039;", "'"), "&lt;", "<"), "&amp;", "&"),
+    author: join(matchAll(e, "<name>([^<]*)").map(m => m[0]), ", "),
+    authorId: match(e, "<uri>/a/(\\d+)")[0],
+    coverUrl: (match(e, "href=\"(/i/[^\"]+)\" rel=\"http://opds-spec.org/image\"") ?? []).map(p => "https://flibusta.is${p}")[0],
+    genres: join(matchAll(e, "label=\"([^\"]*)\"").map(m => m[0]), " · "),
+    year: match(e, "<dc:issued>([^<]*)")[0],
+    format: match(e, "<dc:format>([a-z0-9]*)")[0],
+    about: match(e, "<content type=\"text/html\">([^<]*)")[0]
+  }).filter(x => x.id != null)
+  // В onTap имена x и y заняты координатами касания, поэтому переменная цикла в списках — item.
+  let covers = newBooks.filter(x => x.coverUrl != null)
+
+  let xml = pages[key] ?? ""
+  let entries = split(xml, "<entry>").drop(1)
+  let hasNext = contains(xml, "rel=\"next\"")
+  let isNav = list == null && kind != "books"
+  let books = isNav ? [] : entries.map(e => {
+    id: match(e, "href=\"/b/(\\d+)")[0],
+    title: replace(replace(replace(replace(match(e, "<title>([^<]*)")[0] ?? "", "&quot;", "\""), "&#039;", "'"), "&lt;", "<"), "&amp;", "&"),
+    author: join(matchAll(e, "<name>([^<]*)").map(m => m[0]), ", "),
+    authorId: match(e, "<uri>/a/(\\d+)")[0],
+    coverUrl: (match(e, "href=\"(/i/[^\"]+)\" rel=\"http://opds-spec.org/image\"") ?? []).map(p => "https://flibusta.is${p}")[0],
+    genres: join(matchAll(e, "label=\"([^\"]*)\"").map(m => m[0]), " · "),
+    year: match(e, "<dc:issued>([^<]*)")[0],
+    format: match(e, "<dc:format>([a-z0-9]*)")[0],
+    about: match(e, "<content type=\"text/html\">([^<]*)")[0]
+  }).filter(x => x.id != null)
+  let navs = !isNav ? [] : entries.map(e => {
+    id: match(e, "href=\"/opds/(?:author|sequencebooks)/(\\d+)")[0],
+    title: replace(replace(replace(match(e, "<title>([^<]*)")[0] ?? "", "&quot;", "\""), "&#039;", "'"), "&amp;", "&"),
+    note: match(e, "<content type=\"text\">([^<]*)")[0]
+  }).filter(x => x.id != null)
+
+  // Описание приходит как HTML с &lt;тегами&gt;: абзацы становятся строками, прочие теги выбрасываются.
+  let about = trim(replace(replace(replace(replace(
+    join(split(replace(replace(book.about ?? "", "&lt;/p&gt;", "\n"), "&lt;br/&gt;", "\n"), "&lt;").map((p, i) => i == 0 ? p : join(split(p, "&gt;").drop(1), "")), ""),
+    "&amp;quot;", "\""), "&quot;", "\""), "&amp;nbsp;", " "), "&amp;", "&"))
+
+  // Общая библиотека
+  source lib = cmd("~/.local/bin/libris list") every 5m timeout 60s json optional
+  let library = lib.books ?? []
+  let known = book == null ? null : library.filter(b => b.id == book.id)[0]
+  let helper = lib == null || lib.books != null
+  // Для помощника: о книге из каталога он узнаёт только отсюда.
+  let meta = book == null ? null : {id: book.id, title: book.title, authors: split(book.author ?? "", ", "), format: book.format, coverUrl: book.coverUrl}
+  let readable = book != null && contains(["fb2", "epub", "docx", "doc"], known.format ?? book.format ?? "")
+  when lib.books != null && (len(shelf) > 0 || len(keys(places)) > 0) {
+    run("~/.local/bin/libris migrate ${sh(toJson(shelf))} ${sh(toJson(places))}")
+    shelf = []; places = {}
+  }
+
+  // Озвучка: играет отдельным процессом и продолжается, когда экран закрыт.
+  source player = file("~/.local/state/libris/player.json") json optional
+  let playing = player != null && contains(["playing", "preparing", "downloading"], player.status ?? "off")
+  let session = player != null && (playing || player.status == "paused")
+  let spoken = session ? library.filter(b => b.id == player.id)[0].title ?? "книга" : ""
+
+  // Читалка: всегда глава, на которой остановились, где бы ни читали; листание меняет место и обновляет её.
+  source text = cmd(reading == null ? "echo null" : "~/.local/bin/libris open ${sh(toJson(reading))}") every 24h timeout 120s json status optional
+  let opened = text.out ?? {}
+  let ready = reading != null && opened.id == reading.id
+  let paragraphs = ready ? opened.blocks : []
+  let speaking = session && reading != null && player.id == reading.id && ready && player.chapter == opened.chapter
+  let target = speaking ? player.block : opened.block ?? 0
+  let here = clamp(count(paragraphs, p => p.n < target), 0, max(len(paragraphs) - 1, 0))
+  let size = 30
+  let shown = floor(here / size) * size
+  let nextStart = paragraphs[shown + size]
+  let prevStart = shown > 0 ? paragraphs[shown - size] : null
+  when ready && session && player.id == reading.id && player.chapter != opened.chapter { refresh() }
+
+
+  component Cover(src, w, h) {
+    Box {
+      width: w; height: h; radius: 6 * corners; clip: true; background: surface; align: center
+      if src != null { Image { src: src; fit: cover; width: w; height: h } }
+      else { Text { text: "Aa"; color: muted; align: center; bold: true } }
+    }
+  }
+  component BookRow(b) {
+    Row {
+      gap: 12; align: top; padding: [0, 6]; fill: width
+      Cover { src: b.coverUrl; w: 52; h: 76 }
+      Column {
+        weight: 1; gap: 2
+        Text { text: b.title; bold: true; maxLines: 2 }
+        if b.author != "" { Text { text: b.author; style: small; color: accent; maxLines: 1 } }
+        Text { text: join([b.year, b.format, b.genres].filter(x => x != null && x != ""), " · "); style: small; color: muted; maxLines: 2 }
+      }
+    }
+  }
+  component Player() {
+    Column {
+      gap: 4; fill: width
+      if player.status == "downloading" { Text { text: "скачиваю голос… ${round((player.progress ?? 0) * 100)}%"; style: small; color: muted } }
+      Row {
+        gap: 6; align: center
+        Button { text: "⏮"; onTap: run("~/.local/bin/libris say prev") }
+        Button { text: playing ? "⏸" : "▶"; color: accent; onTap: run("~/.local/bin/libris say ${sh(playing ? "pause" : "resume")}") }
+        Button { text: "⏭"; onTap: run("~/.local/bin/libris say next") }
+        Text { text: "${player.rate}×"; style: small; padding: [8, 6]; onTap: { rate = player.rate >= 2 ? 0.75 : player.rate + 0.25; run("~/.local/bin/libris say rate ${sh(rate)}") } }
+        Text { text: sleep > 0 && player.sleepAt > 0 ? "сон ${sleep}" : "сон"; style: small; padding: [8, 6]; color: sleep > 0 && player.sleepAt > 0 ? accent : foreground; onTap: { sleep = player.sleepAt == 0 ? 15 : sleep == 15 ? 30 : sleep == 30 ? 60 : 0; run("~/.local/bin/libris say sleep ${sh(sleep)}") } }
+        Text { text: "голос"; style: small; padding: [8, 6]; color: voices ? accent : foreground; onTap: voices = !voices }
+        Text { text: ""; weight: 1 }
+        Button { text: "✕"; onTap: run("~/.local/bin/libris say stop") }
+      }
+      if voices {
+        Flow {
+          for v in [{id: "dmitri", name: "Дмитрий"}, {id: "ruslan", name: "Руслан"}, {id: "denis", name: "Денис"}, {id: "irina", name: "Ирина"}, {id: "natasha", name: "Наташа"}] {
+            Button { text: v.name; color: player.voice == v.id ? accent : foreground; onTap: { voice = v.id; voices = false; run("~/.local/bin/libris say voice ${sh(v.id)}") } }
+          }
+        }
+      }
+    }
+  }
+  onTap: { tab = "new"; list = null; book = null; reading = null; screen() }
+
+  Column {
+    gap: 6
+    Row {
+      align: bottom
+      Text { text: session ? spoken : "libris"; style: muted; maxLines: 1; weight: 1 }
+      if session {
+        Text { text: playing ? "⏸" : "▶"; color: accent; padding: [8, 0]; onTap: run("~/.local/bin/libris say ${sh(playing ? "pause" : "resume")}") }
+        Text { text: "✕"; color: muted; padding: [8, 0]; onTap: run("~/.local/bin/libris say stop") }
+      }
+      Text { text: "поиск"; style: small; color: accent; onTap: { tab = "search"; list = null; book = null; reading = null; screen() } }
+    }
+    if len(covers) == 0 {
+      Text { text: newA == null && newB == null ? "загружаю новинки…" : newXml == "" ? "каталог не отвечает" : "новинок нет"; color: muted }
+    } else {
+      // Столько обложек, сколько встаёт в ряд, во всю ширину плитки.
+      let room = (tileWidth ?? 340) - 24
+      let h = max((tileHeight ?? 200) - 56, 40)
+      let n = clamp(ceil((room + 8) / (h * 0.7 + 8)), 1, 8)
+      let w = (room - 8 * (n - 1)) / n
+      Row {
+        gap: 8; fill: width
+        for item in covers.take(n) key item.id {
+          Box { onTap: { book = item; tab = "new"; list = null; reading = null; screen() }  Cover { src: item.coverUrl; w: w; h: h } }
+        }
+      }
+    }
+  }
+
+  screen {
+    title: "libris"
+    Column {
+      gap: 10; fill: true
+      if reading != null {
+        Row {
+          align: center
+          Button { text: "‹ закрыть"; onTap: { reading = null; chapters = false; refresh() } }
+          Text { text: reading.title; style: small; color: muted; maxLines: 1; weight: 1; align: center }
+          Button { text: "☰"; color: chapters ? accent : foreground; onTap: chapters = !chapters }
+          Button { text: "A−"; onTap: textSize = max(textSize - 1, 11) }
+          Button { text: "A+"; onTap: textSize = min(textSize + 1, 28) }
+        }
+        if !linux {
+          Text { text: "Для чтения нужен Linux."; color: muted }
+          Button { text: "установить linux"; onTap: launcher("linux") }
+        } else if text != null && !text.ok && !ready {
+          Text { text: opened.error ?? "Не удалось открыть книгу: сервер не ответил."; color: muted }
+          Button { text: "повторить"; onTap: refresh() }
+        } else if !ready {
+          Text { text: "открываю книгу…"; color: muted }
+        } else if chapters {
+          Column {
+            lazy: true; weight: 1; gap: 0
+            for title, i in opened.titles key i {
+              Text {
+                text: title; maxLines: 2; padding: [0, 9]; fill: width; bold: i == opened.chapter; color: i == opened.chapter ? accent : foreground
+                onTap: { chapters = false; if speaking { run("~/.local/bin/libris say play ${sh(reading.id)} ${int(i)} 0 ${sh(voice)} ${sh(rate)}") } else { run("~/.local/bin/libris pos ${sh(reading.id)} ${int(i)} 0") } }
+              }
+            }
+          }
+        } else {
+          for p in ["${opened.chapter}:${shown}"] key p {
+            Column {
+              lazy: true; weight: 1; gap: 10; scroll: here - shown
+              // Касание абзаца ставит туда закладку, а во время озвучки продолжает чтение с него.
+              for item in paragraphs.drop(shown).take(size) key item.n {
+                Text {
+                  text: item.text; fontSize: startsWith(item.type, "h") ? textSize + 4 : textSize
+                  bold: startsWith(item.type, "h"); italic: item.type == "epigraph"; font: serif; fill: width
+                  background: speaking && item.n == player.block ? surface : "#00000000"
+                  onTap: if speaking { run("~/.local/bin/libris say play ${sh(reading.id)} ${int(opened.chapter)} ${int(item.n)} ${sh(voice)} ${sh(rate)}") } else { run("~/.local/bin/libris pos ${sh(reading.id)} ${int(opened.chapter)} ${int(item.n)}") }
+                }
+              }
+            }
+          }
+          if player.error != null && player.id == reading.id && !session { Text { text: player.error; style: small; color: red } }
+          if speaking { Player {} }
+          Row {
+            align: center
+            Button { text: "‹"; color: shown > 0 || opened.chapter > 0 ? accent : muted; onTap: if prevStart != null { run("~/.local/bin/libris pos ${sh(reading.id)} ${int(opened.chapter)} ${int(prevStart.n)}") } else if opened.chapter > 0 { run("~/.local/bin/libris pos ${sh(reading.id)} ${int(opened.chapter - 1)} 999999") } }
+            Text { text: "глава ${opened.chapter + 1} из ${opened.total}"; style: small; color: muted; align: center; weight: 1 }
+            if !speaking { Button { text: "слушать"; color: accent; onTap: run("~/.local/bin/libris say play ${sh(reading.id)} ${int(opened.chapter)} ${int(opened.block)} ${sh(voice)} ${sh(rate)}") } }
+            Button { text: "›"; color: nextStart != null || opened.chapter + 1 < opened.total ? accent : muted; onTap: if nextStart != null { run("~/.local/bin/libris pos ${sh(reading.id)} ${int(opened.chapter)} ${int(nextStart.n)}") } else if opened.chapter + 1 < opened.total { run("~/.local/bin/libris pos ${sh(reading.id)} ${int(opened.chapter + 1)} 0") } }
+          }
+        }
+      } else if book.id != null {
+        Row { Button { text: "‹ назад"; onTap: book = null } }
+        Column {
+          scroll: true; weight: 1; gap: 12
+          Row {
+            gap: 14; align: top
+            Cover { src: book.coverUrl; w: 120; h: 176 }
+            Column {
+              weight: 1; gap: 6
+              Text { text: book.title; style: title; maxLines: 5 }
+              if book.author != "" {
+                Text { text: book.author; color: accent; onTap: if book.authorId != null { list = {kind: "author", id: book.authorId, title: book.author}; page = 0; book = null } }
+              }
+              Text { text: join([book.year, book.format].filter(x => x != null), " · "); style: small; color: muted }
+              Text { text: book.genres ?? ""; style: small; color: muted; maxLines: 4 }
+            }
+          }
+          Flow {
+            if readable { Button { text: known.positionAt > 0 ? "продолжить" : "читать"; color: accent; onTap: { chapters = false; reading = known == null ? meta : known } } }
+            if known == null && readable {
+              Button { text: asked == book.id ? "скачиваю…" : "в библиотеку"; onTap: { asked = book.id; run("timeout 28 ~/.local/bin/libris open ${sh(toJson(meta))} >/dev/null") } }
+            }
+            if known != null {
+              Button { text: known.pinned ? "открепить" : "закрепить"; onTap: run("~/.local/bin/libris pin ${sh(book.id)}") }
+              Button { text: "удалить"; onTap: { asked = null; run("~/.local/bin/libris remove ${sh(book.id)}") } }
+            }
+            if book.format == "fb2" {
+              Button { text: "epub ↓"; onTap: url("https://flibusta.is/b/${enc(book.id)}/epub") }
+            } else if !readable {
+              Button { text: "${book.format ?? "файл"} ↓"; onTap: url("https://flibusta.is/b/${enc(book.id)}/download") }
+            }
+          }
+          if known != null && !readable { Text { text: "Этот формат открывается в приложении Libris Reader."; style: small; color: muted } }
+          Text { text: about; maxLines: 200 }
+        }
+      } else {
+        if list != null {
+          Row {
+            align: center
+            Button { text: "‹ назад"; onTap: { list = null; page = 0 } }
+            Text { text: list.title; bold: true; maxLines: 1; weight: 1 }
+          }
+        } else {
+          Row {
+            gap: 8
+            for c in [{id: "new", name: "Новинки"}, {id: "search", name: "Поиск"}, {id: "shelf", name: "Библиотека"}] {
+              Text {
+                text: c.name; style: small; padding: [14, 7]; radius: 14 * corners; bold: tab == c.id
+                background: tab == c.id ? accent : surface; color: tab == c.id ? background : foreground
+                onTap: { tab = c.id; page = 0 }
+              }
+            }
+          }
+          if tab == "search" {
+            Input { text: query; placeholder: "название, автор или серия"; focus: query == ""; onSubmit: { query = trim(value); page = 0 } }
+            Row {
+              gap: 8
+              for c in [{id: "books", name: "Книги"}, {id: "authors", name: "Авторы"}, {id: "sequences", name: "Серии"}] {
+              Text {
+                text: c.name; style: small; padding: [14, 7]; radius: 14 * corners; bold: kind == c.id
+                background: kind == c.id ? accent : surface; color: kind == c.id ? background : foreground
+                onTap: { kind = c.id; page = 0 }
+              }
+              }
+            }
+          }
+        }
+        if key == "" && tab == "search" {
+          Text { text: "Введите запрос и нажмите ввод."; color: muted }
+        } else if key == "" {
+          let visible = tab == "shelf" ? library : newBooks
+          if len(visible) == 0 { Text { text: tab == "shelf" ? !linux ? "Для библиотеки нужен Linux." : !helper ? "Нет помощника ~/.local/bin/libris: см. omalauncher/README.md в репозитории приложения." : lib == null ? "загружаю…" : "Здесь появятся книги из приложения и те, что вы откроете в виджете." : newA == null && newB == null ? "загружаю…" : "Каталог не отвечает."; color: muted } }
+          if tab == "shelf" && lib.app == false && len(library) > 0 {
+            Text { text: "Чтобы видеть книги приложения, включите в нём «Общая библиотека» и откройте лаунчеру папку Documents/Libris: настройки → разрешения."; style: small; color: muted }
+          }
+          Column {
+            lazy: true; weight: 1; gap: 4
+            for item in visible key item.id { Box { onTap: book = item; fill: width; BookRow { b: item } } }
+          }
+        } else if failed {
+          Text { text: "Каталог не отвечает, повторяю запрос…"; color: muted }
+        } else if nothing {
+          Text { text: "Ничего не найдено."; color: muted }
+        } else if want {
+          Text { text: "ищу…"; color: muted }
+        } else {
+          Column {
+            lazy: true; weight: 1; gap: 4
+            for item in books key item.id { Box { onTap: book = item; fill: width; BookRow { b: item } } }
+            for item in navs key item.id {
+              Column {
+                gap: 2; padding: [0, 8]; fill: width
+                onTap: { list = {kind: kind == "authors" ? "author" : "sequence", id: item.id, title: item.title}; page = 0 }
+                Text { text: item.title; bold: true; maxLines: 2 }
+                if item.note != null { Text { text: item.note; style: small; color: muted } }
+              }
+            }
+          }
+          if page > 0 || hasNext {
+            Row {
+              align: center
+              Button { text: "‹"; color: page > 0 ? accent : muted; onTap: if page > 0 { page = page - 1 } }
+              Text { text: "стр. ${page + 1}"; style: small; color: muted; align: center; weight: 1 }
+              Button { text: "›"; color: hasNext ? accent : muted; onTap: if hasNext { page = page + 1 } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

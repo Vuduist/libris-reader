@@ -5,12 +5,14 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/library_models.dart';
+import 'shared_library.dart';
 
 /// Хранилище библиотеки: Hive-боксы books/notes/bookmarks + файлы книг и обложек.
 class LibraryStorage {
   late Box _books;
   late Box _notes;
   late Box _bookmarks;
+  late Box _removed; // удалённые книги: чтобы они не вернулись из виджета
 
   final http.Client _client;
 
@@ -18,9 +20,14 @@ class LibraryStorage {
 
   Future<void> init() async {
     await Hive.initFlutter();
+    await openBoxes();
+  }
+
+  Future<void> openBoxes() async {
     _books = await Hive.openBox('books');
     _notes = await Hive.openBox('notes');
     _bookmarks = await Hive.openBox('bookmarks');
+    _removed = await Hive.openBox('removed');
   }
 
   Future<Directory> _dir(String name) async {
@@ -61,8 +68,23 @@ class LibraryStorage {
 
   Future<void> updateBook(LibraryBook book) => putBook(book);
 
-  Future<void> deleteBook(String id) async {
+  /// Удалённые книги: записи для общей библиотеки.
+  List<SharedBook> removedBooks() =>
+      _removed.values.map(SharedBook.fromMap).nonNulls.toList();
+
+  Future<void> deleteBook(String id, {int? removedAt}) async {
     final book = getBook(id);
+    if (book != null) {
+      await _removed.put(
+          id,
+          SharedBook(
+            id: id,
+            title: book.title,
+            format: book.format,
+            addedAt: book.addedAt.millisecondsSinceEpoch,
+            removedAt: removedAt ?? DateTime.now().millisecondsSinceEpoch,
+          ).toMap());
+    }
     await _books.delete(id);
     if (book != null) {
       try {
@@ -101,15 +123,29 @@ class LibraryStorage {
   Future<void> togglePin(String id) async {
     final book = getBook(id);
     if (book == null) return;
-    await putBook(book.copyWith(pinned: !book.pinned));
+    await putBook(book.copyWith(
+        pinned: !book.pinned,
+        pinnedAt: DateTime.now().millisecondsSinceEpoch));
   }
 
   Future<void> saveProgress(String id,
-      {required int chapter, required double offset, required int page}) async {
+      {required int chapter,
+      required double offset,
+      required int page,
+      required int block}) async {
     final book = getBook(id);
     if (book == null) return;
+    // книгу открыли и закрыли, не читая: время позиции не трогаем, чтобы
+    // не перебить более новую из виджета
+    final moved =
+        chapter != book.progressChapter || block != book.progressBlock;
     await putBook(book.copyWith(
-        progressChapter: chapter, progressOffset: offset, progressPage: page));
+        progressChapter: chapter,
+        progressOffset: offset,
+        progressPage: page,
+        progressBlock: block,
+        positionExternal: false,
+        positionAt: moved ? DateTime.now().millisecondsSinceEpoch : null));
   }
 
   /// Скачивает обложку и сохраняет в файл. Возвращает путь или null.

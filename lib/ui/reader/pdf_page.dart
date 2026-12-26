@@ -46,7 +46,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   }
 
   Future<void> _saveProgress() => widget.storage.saveProgress(widget.book.id,
-      chapter: 0, offset: 0, page: _page);
+      chapter: 0, offset: 0, page: _page, block: _page);
 
   @override
   void dispose() {

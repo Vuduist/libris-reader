@@ -13,6 +13,13 @@ class LibraryBook {
   final int progressChapter;
   final double progressOffset; // scroll offset
   final int progressPage; // для paged-режима
+  final int progressBlock; // абзац главы: общая позиция с виджетом
+  final int positionAt; // когда позиция сменилась, мс
+  final int pinnedAt;
+
+  /// Позиция пришла из виджета: открывать по [progressBlock], а смещение
+  /// и страницу этой книги считать устаревшими.
+  final bool positionExternal;
 
   const LibraryBook({
     required this.id,
@@ -28,6 +35,10 @@ class LibraryBook {
     this.progressChapter = 0,
     this.progressOffset = 0,
     this.progressPage = 0,
+    this.progressBlock = 0,
+    this.positionAt = 0,
+    this.pinnedAt = 0,
+    this.positionExternal = false,
   });
 
   String get authorsText => authors.join(', ');
@@ -55,6 +66,10 @@ class LibraryBook {
         'progressChapter': progressChapter,
         'progressOffset': progressOffset,
         'progressPage': progressPage,
+        'progressBlock': progressBlock,
+        'positionAt': positionAt,
+        'pinnedAt': pinnedAt,
+        'positionExternal': positionExternal,
       };
 
   factory LibraryBook.fromMap(Map map) => LibraryBook(
@@ -76,6 +91,10 @@ class LibraryBook {
         progressChapter: (map['progressChapter'] as int?) ?? 0,
         progressOffset: (map['progressOffset'] as num?)?.toDouble() ?? 0,
         progressPage: (map['progressPage'] as int?) ?? 0,
+        progressBlock: (map['progressBlock'] as int?) ?? 0,
+        positionAt: (map['positionAt'] as int?) ?? 0,
+        pinnedAt: (map['pinnedAt'] as int?) ?? 0,
+        positionExternal: (map['positionExternal'] as bool?) ?? false,
       );
 
   LibraryBook copyWith({
@@ -84,6 +103,10 @@ class LibraryBook {
     int? progressChapter,
     double? progressOffset,
     int? progressPage,
+    int? progressBlock,
+    int? positionAt,
+    int? pinnedAt,
+    bool? positionExternal,
   }) =>
       LibraryBook(
         id: id,
@@ -99,6 +122,10 @@ class LibraryBook {
         progressChapter: progressChapter ?? this.progressChapter,
         progressOffset: progressOffset ?? this.progressOffset,
         progressPage: progressPage ?? this.progressPage,
+        progressBlock: progressBlock ?? this.progressBlock,
+        positionAt: positionAt ?? this.positionAt,
+        pinnedAt: pinnedAt ?? this.pinnedAt,
+        positionExternal: positionExternal ?? this.positionExternal,
       );
 }
 

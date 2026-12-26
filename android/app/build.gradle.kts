@@ -26,6 +26,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Сборка без ключа прошлых релизов: отдельное приложение рядом с ними
+        val beta = System.getenv("LIBRIS_BETA") == "1"
+        if (beta) applicationIdSuffix = ".beta"
+        manifestPlaceholders["appLabel"] = if (beta) "Libris Reader Beta" else "Libris Reader"
     }
 
     buildTypes {

@@ -17,6 +17,9 @@ class ReaderState extends Equatable {
   final int chapterIndex;
   final int pageIndex; // paged-режим
   final double scrollOffset; // scroll-режим
+
+  /// Абзац, к которому надо перейти вместо страницы и смещения; -1 — нет.
+  final int targetBlock;
   final ReadingMode mode;
   final double fontSize;
   final int pagesInChapter; // заполняется после пагинации
@@ -28,6 +31,7 @@ class ReaderState extends Equatable {
     this.chapterIndex = 0,
     this.pageIndex = 0,
     this.scrollOffset = 0,
+    this.targetBlock = -1,
     this.mode = ReadingMode.scroll,
     this.fontSize = 18,
     this.pagesInChapter = 0,
@@ -43,6 +47,7 @@ class ReaderState extends Equatable {
     int? chapterIndex,
     int? pageIndex,
     double? scrollOffset,
+    int? targetBlock,
     ReadingMode? mode,
     double? fontSize,
     int? pagesInChapter,
@@ -54,6 +59,7 @@ class ReaderState extends Equatable {
         chapterIndex: chapterIndex ?? this.chapterIndex,
         pageIndex: pageIndex ?? this.pageIndex,
         scrollOffset: scrollOffset ?? this.scrollOffset,
+        targetBlock: targetBlock ?? this.targetBlock,
         mode: mode ?? this.mode,
         fontSize: fontSize ?? this.fontSize,
         pagesInChapter: pagesInChapter ?? this.pagesInChapter,
@@ -67,6 +73,7 @@ class ReaderState extends Equatable {
         chapterIndex,
         pageIndex,
         scrollOffset,
+        targetBlock,
         mode,
         fontSize,
         pagesInChapter
@@ -80,9 +87,11 @@ class ReaderCubit extends Cubit<ReaderState> {
   final LibraryBook libraryBook;
 
   Timer? _saveTimer;
+  StreamSubscription<void>? _libraryChanges;
   int _lastSavedChapter = -1;
   double _lastSavedOffset = -1;
   int _lastSavedPage = -1;
+  int _lastSavedBlock = -1;
 
   ReaderCubit(this._storage, this._settings, this.libraryBook,
       {BookLoader? loader})
@@ -112,7 +121,18 @@ class ReaderCubit extends Cubit<ReaderState> {
         chapterIndex: chapter,
         pageIndex: saved.progressPage,
         scrollOffset: saved.progressOffset,
+        targetBlock: saved.positionExternal ? saved.progressBlock : -1,
       ));
+      // книгу дочитали в виджете, пока она открыта и здесь
+      _libraryChanges = _storage.booksChanged.listen((_) {
+        final now = _storage.getBook(libraryBook.id);
+        if (now == null || !now.positionExternal || followingSpeech) return;
+        if (now.progressChapter == state.chapterIndex &&
+            now.progressBlock == state.targetBlock) {
+          return;
+        }
+        _goTo(now.progressChapter, block: now.progressBlock);
+      });
       await _storage.touchOpened(libraryBook.id);
       if (isClosed) return;
       _startTimer();
@@ -133,6 +153,36 @@ class ReaderCubit extends Cubit<ReaderState> {
   /// Эпизод навигации: инкрементируется при каждом явном переходе
   /// (глава/TOC/закладка), чтобы UI пересоздал вьюпорт даже при той же главе.
   int navigationEpoch = 0;
+
+  /// Идёт озвучка: позицию ведёт она.
+  bool followingSpeech = false;
+
+  /// Верхний видимый абзац в режиме прокрутки (обновляет вьюпорт).
+  int visibleBlock = 0;
+
+  /// Абзац, на котором остановился читатель.
+  int get currentBlock {
+    if (state.targetBlock >= 0) return state.targetBlock;
+    if (state.mode == ReadingMode.scroll) return visibleBlock;
+    final pages = currentPages;
+    if (pages == null || state.pageIndex >= pages.length) return 0;
+    // страница начинается раньше абзаца, к которому пришли: пока её не
+    // перелистнули, место не сползает назад
+    if (_reached case (final page, final block) when page == state.pageIndex) {
+      return block;
+    }
+    return pages[state.pageIndex].slices.firstOrNull?.blockIndex ?? 0;
+  }
+
+  (int, int)? _reached; // страница и абзац последнего такого перехода
+
+  /// Вьюпорт перешёл к [ReaderState.targetBlock].
+  void targetReached() {
+    if (state.targetBlock >= 0 && !isClosed) {
+      _reached = (state.pageIndex, state.targetBlock);
+      emit(state.copyWith(targetBlock: -1));
+    }
+  }
 
   /// Страницы текущей главы в paged-режиме (заполняет вьюпорт после пагинации).
   List<ReaderPageData>? currentPages;
@@ -162,16 +212,24 @@ class ReaderCubit extends Cubit<ReaderState> {
   void goToChapter(int index, {int page = 0, double offset = 0}) {
     final book = state.book;
     if (book == null) return;
-    final clamped = index.clamp(0, book.chapters.length - 1);
     saveProgress();
+    _goTo(index, page: page, offset: offset);
+    saveProgress();
+  }
+
+  void _goTo(int index, {int page = 0, double offset = 0, int block = -1}) {
+    final clamped = index.clamp(0, state.book!.chapters.length - 1);
     navigationEpoch++;
+    currentPages = null;
+    _reached = null;
+    visibleBlock = 0;
     emit(state.copyWith(
         chapterIndex: clamped,
         pageIndex: page,
         scrollOffset: offset,
+        targetBlock: block,
         pagesInChapter: 0));
     _pendingOffset = offset;
-    saveProgress();
   }
 
   void nextChapter() => goToChapter(state.chapterIndex + 1);
@@ -202,6 +260,7 @@ class ReaderCubit extends Cubit<ReaderState> {
   }
 
   void setMode(ReadingMode mode) {
+    _reached = null;
     _settings.setReadingMode(mode);
     emit(state.copyWith(mode: mode, pagesInChapter: 0));
     saveProgress();
@@ -209,6 +268,7 @@ class ReaderCubit extends Cubit<ReaderState> {
 
   void setFontSize(double size) {
     final clamped = size.clamp(12.0, 32.0);
+    _reached = null;
     _settings.setFontSize(clamped);
     emit(state.copyWith(fontSize: clamped, pagesInChapter: 0));
     saveProgress();
@@ -233,14 +293,19 @@ class ReaderCubit extends Cubit<ReaderState> {
     final offset = _pendingOffset >= 0 ? _pendingOffset : state.scrollOffset;
     if (state.chapterIndex == _lastSavedChapter &&
         offset == _lastSavedOffset &&
-        state.pageIndex == _lastSavedPage) {
+        state.pageIndex == _lastSavedPage &&
+        currentBlock == _lastSavedBlock) {
       return;
     }
     _lastSavedChapter = state.chapterIndex;
     _lastSavedOffset = offset;
     _lastSavedPage = state.pageIndex;
+    _lastSavedBlock = currentBlock;
     await _storage.saveProgress(libraryBook.id,
-        chapter: state.chapterIndex, offset: offset, page: state.pageIndex);
+        chapter: state.chapterIndex,
+        offset: offset,
+        page: state.pageIndex,
+        block: currentBlock);
   }
 
   Future<void> shutdown() async {
@@ -251,6 +316,7 @@ class ReaderCubit extends Cubit<ReaderState> {
   @override
   Future<void> close() async {
     _saveTimer?.cancel();
+    _libraryChanges?.cancel();
     await saveProgress();
     return super.close();
   }

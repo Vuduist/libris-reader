@@ -14,6 +14,8 @@ import 'services/library_storage.dart';
 import 'services/livelib_service.dart';
 import 'services/local_catalog.dart';
 import 'services/opds_service.dart';
+import 'services/shared_folder.dart';
+import 'services/shared_library_sync.dart';
 import 'services/translate_service.dart';
 
 Future<Directory> _catalogDir() async =>
@@ -31,11 +33,14 @@ Future<void> main() async {
   final opds = OpdsService(
       baseUrl: () => settingsCubit.state.opdsBaseUrl, catalog: catalog);
 
+  final sync = SharedLibrarySync(storage, AndroidSharedFolder())..start();
+
   runApp(
     MultiRepositoryProvider(
       providers: [
         RepositoryProvider.value(value: opds),
         RepositoryProvider.value(value: storage),
+        RepositoryProvider.value(value: sync),
         RepositoryProvider(create: (_) => LiveLibService()),
         RepositoryProvider(create: (_) => DictionaryService()),
         RepositoryProvider(create: (_) => TranslateService()),

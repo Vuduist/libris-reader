@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -78,6 +80,10 @@ class _ReaderViewState extends State<_ReaderView> with WidgetsBindingObserver {
           listenWhen: (p, n) => p.chapterIndex != n.chapterIndex,
           listener: (context, s) =>
               context.read<TtsCubit>().followUserChapter(s.chapterIndex),
+        ),
+        BlocListener<TtsCubit, TtsState>(
+          listenWhen: (p, n) => p.active != n.active,
+          listener: (context, s) => cubit.followingSpeech = s.active,
         ),
         BlocListener<TtsCubit, TtsState>(
           listenWhen: (p, n) => p.error != n.error && n.error != null,
@@ -322,12 +328,15 @@ class _ScrollChapterState extends State<_ScrollChapter> {
     _controller.addListener(() {
       if (mounted) {
         context.read<ReaderCubit>().setScrollOffset(_controller.offset);
+        _updateVisibleBlock();
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_controller.hasClients) return;
+      _updateVisibleBlock();
       // во время TTS позицию восстанавливает follow-подсветка
       if (context.read<TtsCubit>().state.active) return;
+      if (_jumpToTarget()) return;
       final saved = context.read<ReaderCubit>().state.scrollOffset;
       if (saved > 0) {
         final max = _controller.position.maxScrollExtent;
@@ -336,8 +345,47 @@ class _ScrollChapterState extends State<_ScrollChapter> {
     });
   }
 
+  bool _jumpToTarget() {
+    final cubit = context.read<ReaderCubit>();
+    final target = cubit.state.targetBlock;
+    if (target < 0) return false;
+    final ctx = _blockKeys[target]?.currentContext;
+    if (ctx != null) Scrollable.ensureVisible(ctx);
+    cubit.visibleBlock = target;
+    cubit.setScrollOffset(_controller.offset);
+    cubit.targetReached();
+    return true;
+  }
+
+  /// Первый абзац, который виден целиком или частично.
+  int _firstVisibleBlock() {
+    if (!mounted || !_controller.hasClients) return 0;
+    final view = context.findRenderObject();
+    if (view is! RenderBox || !view.attached) return 0;
+    for (var i = 0; i < _blockKeys.length; i++) {
+      final box = _blockKeys[i]?.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached) continue;
+      final bottom =
+          box.localToGlobal(Offset(0, box.size.height), ancestor: view).dy;
+      if (bottom > 1) return i;
+    }
+    return 0;
+  }
+
+  Timer? _visibleTimer;
+
+  void _updateVisibleBlock() {
+    _visibleTimer?.cancel();
+    _visibleTimer = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) {
+        context.read<ReaderCubit>().visibleBlock = _firstVisibleBlock();
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _visibleTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -494,6 +542,18 @@ class _PagedChapterState extends State<_PagedChapter> {
         }
         final pages = _pages!;
         cubit.currentPages = pages;
+        if (state.targetBlock >= 0) {
+          final page = _pageForBlock(pages, state.targetBlock);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            if (page >= 0) {
+              _currentPage = page;
+              cubit.setPageIndex(page);
+              if (_pageController.hasClients) _pageController.jumpToPage(page);
+            }
+            cubit.targetReached();
+          });
+        }
         _followTts(tts, state, pages);
         final highlightBlock =
             tts.active && tts.chapterIndex == state.chapterIndex
