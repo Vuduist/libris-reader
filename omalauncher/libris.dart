@@ -222,6 +222,10 @@ class WidgetLibrary {
     final id = asked.id;
     final app = await readApp();
     var book = (await update((_) {}, app: app)).books[id];
+    if (book != null && book.removed && asked.addedAt > 0 &&
+        asked.addedAt <= book.removedAt) {
+      throw StateError('Книга удалена из библиотеки');
+    }
     if (book == null || book.removed) {
       book = asked.copyWith(addedAt: now());
     }
@@ -243,6 +247,7 @@ class WidgetLibrary {
     if (n != book.chapter || block != book.block) await position(id, n, block);
     return {
       'id': id,
+      'addedAt': book.addedAt,
       'chapter': n,
       'block': block,
       'total': text.chapters.length,

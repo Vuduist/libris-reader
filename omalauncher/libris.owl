@@ -8,15 +8,16 @@ widget "libris" {
   order: 5
   size: 6x3
   minSize: 3x2
-  meta { description: "Libris Reader: new books, search by title, author or series, a library shared with the app, a reader and speech"; version: "2.0"; license: "MIT"; category: "reading"; owl: 17 }
+  meta { description: "Libris Reader: new books, search by title, author or series, a library shared with the app, a reader and speech"; version: "2.1"; license: "MIT"; category: "reading"; owl: 17 }
 
-  state tab = "new"            // new, search, shelf
-  state kind = "books"         // что искать: books, authors, sequences
-  state query = ""
-  state page = 0
-  state list = null            // открытый автор или серия: {kind, id, title}
-  state book = null            // открытая книга
-  state reading = null         // книга в читалке
+  // Где остановились: экран открывается там же, даже после перезапуска лаунчера.
+  state tab = "new" persist    // new, search, shelf
+  state kind = "books" persist // что искать: books, authors, sequences
+  state query = "" persist
+  state page = 0 persist
+  state list = null persist    // открытый автор или серия: {kind, id, title}
+  state book = null persist    // открытая книга
+  state reading = null persist // книга в читалке
   state asked = null           // что сейчас скачивается в библиотеку
   state chapters = false       // открыто содержание
   state voices = false
@@ -127,6 +128,8 @@ widget "libris" {
   source text = cmd(reading == null ? "echo null" : "~/.local/bin/libris open ${sh(toJson(reading))}") every 24h timeout 120s json status optional
   let opened = text.out ?? {}
   let ready = reading != null && opened.id == reading.id
+  // По времени добавления помощник отличает эту запись от удалённой: сохранённая книга не вернётся сама.
+  when ready && reading.addedAt == null { reading = set(reading, "addedAt", opened.addedAt) }
   let paragraphs = ready ? opened.blocks : []
   let speaking = session && reading != null && player.id == reading.id && ready && player.chapter == opened.chapter
   let target = speaking ? player.block : opened.block ?? 0
@@ -181,7 +184,7 @@ widget "libris" {
       }
     }
   }
-  onTap: { tab = "new"; list = null; book = null; reading = null; screen() }
+  onTap: screen()
 
   Column {
     gap: 6

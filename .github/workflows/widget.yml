@@ -1,0 +1,27 @@
+# Помощник виджета Omalauncher (omalauncher/libris.dart) для Linux на телефоне.
+name: Widget helper
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Flutter
+        run: |
+          git clone --depth 1 -b 3.47.5 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get
+      - run: dart analyze --no-fatal-warnings omalauncher
+      - run: flutter test
+      - run: dart compile exe omalauncher/libris.dart -o libris
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libris-linux-arm64
+          path: libris
