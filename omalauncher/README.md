@@ -3,8 +3,8 @@
 Виджет для [Omalauncher](https://github.com/SimonSchubert/omalauncher): новинки,
 поиск, библиотека, читалка и озвучка.
 
-`install.sh` собирает помощника `~/.local/bin/libris` из кода приложения и ставит
-виджет. Озвучка работает без интернета на [Piper](https://github.com/rhasspy/piper);
+`install.sh` ставит виджет и его помощника `~/.local/bin/libris`, собранного из кода
+приложения. Озвучка работает без интернета на [Piper](https://github.com/rhasspy/piper);
 движок и голос (около 90 МБ) скачиваются при первом включении.
 
 ## Общая библиотека с приложением

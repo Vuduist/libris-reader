@@ -14,8 +14,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.libris"
+        applicationId = "io.github.vuduist.libris"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -26,17 +25,24 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // Сборка без ключа прошлых релизов: отдельное приложение рядом с ними
-        val beta = System.getenv("LIBRIS_BETA") == "1"
-        if (beta) applicationIdSuffix = ".beta"
-        manifestPlaceholders["appLabel"] = if (beta) "Libris Reader Beta" else "Libris Reader"
+    }
+
+    // Ключ релизов лежит в секретах GitHub (см. .github/workflows/ci.yml).
+    // Без него собирается версия с отладочным ключом: только для разработки.
+    val releaseKeystore = System.getenv("LIBRIS_KEYSTORE")
+    if (releaseKeystore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseKeystore)
+            storeType = "PKCS12"
+            storePassword = System.getenv("LIBRIS_KEYSTORE_PASSWORD")
+            keyAlias = "libris"
+            keyPassword = System.getenv("LIBRIS_KEYSTORE_PASSWORD")
+        }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
 }
